@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { threadApi, type ThreadMessage } from "@/lib/thread-api";
 import { useThreadStore } from "@/lib/thread-store";
+import { useThreadConfigStore } from "@/lib/config-store";
 import { ThreadMessageLoader } from "@/components/ui/ascii-loader";
 import toolkit from "./toolkit";
 
@@ -304,6 +305,18 @@ function RuntimeInner({
                   custom: { run_id: runId, user_message_id: userMessageId },
                 },
               };
+              continue;
+            }
+            if (event === "config_updated" || payload.type === "config_updated") {
+              const updatedConfig = (payload.config as any) ?? null;
+              const pipelineVersion =
+                typeof payload.pipeline_version === "number" ? payload.pipeline_version : null;
+              if (threadId && updatedConfig) {
+                useThreadConfigStore.getState().setConfig(threadId, updatedConfig);
+              }
+              if (threadId && pipelineVersion) {
+                useThreadStore.getState().latestPipelineVersions[threadId] = pipelineVersion;
+              }
               continue;
             }
             if (

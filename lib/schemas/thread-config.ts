@@ -63,6 +63,7 @@ export const generationConfigSchema = z
 
 export const threadConfigSchema = z
   .object({
+    auto_route: z.boolean().default(true),
     query_transformation: queryTransformationConfigSchema.default(() => ({
       mode: "none" as const,
       query_count: 3,

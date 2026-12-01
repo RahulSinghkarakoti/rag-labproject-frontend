@@ -24,6 +24,7 @@ export type {
 };
 
 export const defaultThreadConfig: ThreadConfig = {
+  auto_route: true,
   query_transformation: {
     mode: "none",
     query_count: 3,
@@ -61,11 +62,17 @@ export const defaultThreadConfig: ThreadConfig = {
   },
 };
 
+export type ThreadConfigSection =
+  | "query_transformation"
+  | "retrieval"
+  | "reranking"
+  | "generation";
+
 type ThreadConfigStore = {
   configs: Record<string, ThreadConfig>;
   getConfig: (threadId: string) => ThreadConfig;
   updateConfig: (threadId: string, patch: Partial<ThreadConfig>) => void;
-  updateSection: <K extends keyof ThreadConfig>(
+  updateSection: <K extends ThreadConfigSection>(
     threadId: string,
     section: K,
     patch: Partial<ThreadConfig[K]>
@@ -96,7 +103,7 @@ export const useThreadConfigStore = create<ThreadConfigStore>((set, get) => ({
           [threadId]: {
             ...current,
             [section]: {
-              ...current[section],
+              ...(current[section] as any),
               ...patch,
             },
           },

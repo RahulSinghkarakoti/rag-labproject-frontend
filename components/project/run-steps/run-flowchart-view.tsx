@@ -17,10 +17,11 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import { buildPipelineGraph } from "./graph-builder";
+import { buildPipelineGraph, detectPipelineStructure } from "./graph-builder";
 import { useThemeAccent } from "@/components/theme-accent-provider";
 import { StepProcessNode } from "./nodes/step-process-node";
 import { DataArtifactNode } from "./nodes/data-artifact-node";
+import { ChunksContainerNode } from "./nodes/chunks-container-node";
 import { StepPresentationView } from "./step-presentation-view";
 import type { RunDetails, RunStep } from "@/lib/thread-api";
 import type { SelectedNodeTarget, DataArtifactNodeData } from "./types";
@@ -36,6 +37,8 @@ import {
   Sparkles,
   Database,
   Filter,
+  GitFork,
+  Brain,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -50,13 +53,17 @@ interface RunFlowchartViewProps {
 const nodeTypes = {
   ragStepNode: StepProcessNode,
   ragDataNode: DataArtifactNode,
+  ragChunksNode: ChunksContainerNode,
 };
 
 const STEP_SHORT_NAMES: Record<string, string> = {
+  memory: "Memory",
+  routing: "Routing",
   query_transformation: "Transform",
   transformation: "Transform",
   retrieval: "Retrieval",
   reranking: "Rerank",
+  fusion: "Fusion",
   context: "Context",
   generation: "Generate",
 };
@@ -124,23 +131,37 @@ function FlowchartCanvas({
   };
 
   const onNodeClick: NodeMouseHandler = useCallback(
-    (_, node) => {
-      const nodeData = node.data as Partial<DataArtifactNodeData> | undefined;
+    (event, node) => {
+      const targetEl = event.target as HTMLElement | null;
+      const chunkEl = targetEl?.closest("[data-chunk-index]");
+
       if (node.id.startsWith("in-")) {
+        const nodeData = node.data as Partial<DataArtifactNodeData> | undefined;
         const stepId = (nodeData?.stepId as string) || node.id.replace("in-", "");
         setSelectedTarget({ type: "input", stepId });
         onSelectStepId(stepId);
         setInspectorOpen(true);
       } else if (node.id.startsWith("out-")) {
+        const nodeData = node.data as Partial<DataArtifactNodeData> | undefined;
         const stepId =
           (nodeData?.stepId as string) || node.id.replace("out-", "").split("-")[0];
-        const itemIndex = nodeData?.itemIndex;
+        let itemIndex = nodeData?.itemIndex;
+
+        // If user clicked a specific mini-chunk card inside a ChunksContainerNode
+        if (chunkEl) {
+          const attr = chunkEl.getAttribute("data-chunk-index");
+          if (attr !== null) {
+            itemIndex = parseInt(attr, 10);
+          }
+        }
+
         setSelectedTarget({ type: "output", stepId, itemIndex });
         onSelectStepId(stepId);
         setInspectorOpen(true);
       } else if (node.id.startsWith("step-")) {
+        const nodeData = node.data as any;
         const stepId =
-          (nodeData as any)?.step?.id || node.id.replace("step-", "");
+          nodeData?.step?.id || node.id.replace("step-", "");
         setSelectedTarget({ type: "step", stepId });
         onSelectStepId(stepId);
         setInspectorOpen(true);
@@ -193,6 +214,48 @@ function FlowchartCanvas({
     });
   };
 
+  // Focus camera on an entire subquery branch lane
+  const handleJumpToBranch = (branchSteps: RunStep[]) => {
+    if (branchSteps.length === 0) return;
+    const firstStep = branchSteps[0];
+    setSelectedTarget({ type: "step", stepId: firstStep.id });
+    onSelectStepId(firstStep.id);
+    setInspectorOpen(true);
+
+    const branchStepIds = new Set(branchSteps.map((s) => s.id));
+    const branchNodes = nodes.filter((n) => {
+      const stepId = (n.data as any)?.stepId || (n.data as any)?.step?.id;
+      return stepId && branchStepIds.has(stepId);
+    });
+
+    fitView({
+      nodes: branchNodes.length > 0 ? branchNodes : [{ id: `step-${firstStep.id}` }],
+      duration: 350,
+      padding: 0.25,
+    });
+  };
+
+  // Group steps for clean stage toolbar navigation
+  const toolbarStages = useMemo(() => {
+    const steps = runDetails.steps || [];
+    const structure = detectPipelineStructure(steps);
+    const { memoryStep, isBranching, preBranchSteps, branchLanes, postBranchSteps } =
+      structure;
+
+    const branches = Array.from(branchLanes.entries()).map(([index, branchSteps]) => ({
+      index,
+      steps: branchSteps,
+    }));
+
+    return {
+      memoryStep,
+      isBranching,
+      preSteps: preBranchSteps,
+      branches,
+      postSteps: postBranchSteps,
+    };
+  }, [runDetails.steps]);
+
   const handleFitAll = () => {
     fitView({ padding: 0.15, duration: 300 });
   };
@@ -244,25 +307,116 @@ function FlowchartCanvas({
           {/* Quick Stage Jump Buttons */}
           <div className="hidden sm:flex items-center gap-1">
             <span className="text-[9px] text-muted-foreground uppercase px-1">Stages:</span>
-            {runDetails.steps.map((step) => {
-              const shortName = STEP_SHORT_NAMES[step.step_type] || step.step_type;
-              const isSelected = selectedTarget?.stepId === step.id;
-              return (
-                <button
-                  key={step.id}
-                  onClick={() => handleJumpToStage(step)}
-                  className={cn(
-                    "px-1.5 py-0.5 text-[9px] font-bold uppercase cyber-chamfer-sm border transition-colors",
-                    isSelected
-                      ? "bg-accent text-accent-foreground border-accent"
-                      : "bg-secondary text-muted-foreground border-border hover:text-foreground hover:border-accent/40"
-                  )}
-                  title={`Focus on Stage #${step.sequence}: ${step.step_type}`}
-                >
-                  #{step.sequence} {shortName}
-                </button>
-              );
-            })}
+
+            {/* Dedicated Decoupled Memory Context Stage Button */}
+            {toolbarStages.memoryStep && (
+              <button
+                key={toolbarStages.memoryStep.id}
+                onClick={() => handleJumpToStage(toolbarStages.memoryStep!)}
+                className={cn(
+                  "px-1.5 py-0.5 text-[9px] font-bold uppercase cyber-chamfer-sm border transition-colors flex items-center gap-1",
+                  selectedTarget?.stepId === toolbarStages.memoryStep.id
+                    ? "bg-accent text-accent-foreground border-accent"
+                    : "bg-purple-500/10 text-purple-400 border-purple-500/30 hover:bg-purple-500/20"
+                )}
+                title="Focus on Memory Context (Positioned at bottom)"
+              >
+                <Brain className="h-2.5 w-2.5" />
+                <span>#1 MEM CONTEXT</span>
+              </button>
+            )}
+
+            {!toolbarStages.isBranching ? (
+              toolbarStages.preSteps.map((step) => {
+                const shortName = STEP_SHORT_NAMES[step.step_type] || step.step_type;
+                const isSelected = selectedTarget?.stepId === step.id;
+                return (
+                  <button
+                    key={step.id}
+                    onClick={() => handleJumpToStage(step)}
+                    className={cn(
+                      "px-1.5 py-0.5 text-[9px] font-bold uppercase cyber-chamfer-sm border transition-colors",
+                      isSelected
+                        ? "bg-accent text-accent-foreground border-accent"
+                        : "bg-secondary text-muted-foreground border-border hover:text-foreground hover:border-accent/40"
+                    )}
+                    title={`Focus on Stage #${step.sequence}: ${step.step_type}`}
+                  >
+                    #{step.sequence} {shortName}
+                  </button>
+                );
+              })
+            ) : (
+              <>
+                {/* 1. Pre-Branch Stages (Transform) */}
+                {toolbarStages.preSteps.map((step) => {
+                  const shortName = STEP_SHORT_NAMES[step.step_type] || step.step_type;
+                  const isSelected = selectedTarget?.stepId === step.id;
+                  return (
+                    <button
+                      key={step.id}
+                      onClick={() => handleJumpToStage(step)}
+                      className={cn(
+                        "px-1.5 py-0.5 text-[9px] font-bold uppercase cyber-chamfer-sm border transition-colors",
+                        isSelected
+                          ? "bg-accent text-accent-foreground border-accent"
+                          : "bg-secondary text-muted-foreground border-border hover:text-foreground hover:border-accent/40"
+                      )}
+                      title={`Focus on Stage #${step.sequence}: ${step.step_type}`}
+                    >
+                      #{step.sequence} {shortName}
+                    </button>
+                  );
+                })}
+
+                {/* 2. Consolidated Subquery Branches Group */}
+                <div className="flex items-center gap-1 bg-secondary/80 border border-border px-1.5 py-0.5 cyber-chamfer-sm">
+                  <GitFork className="h-3 w-3 text-accent" />
+                  <span className="text-[9px] text-muted-foreground uppercase font-bold pr-0.5">
+                    Subqueries:
+                  </span>
+                  {toolbarStages.branches.map(({ index, steps }) => {
+                    const isBranchSelected = steps.some((s) => s.id === selectedTarget?.stepId);
+                    return (
+                      <button
+                        key={index}
+                        onClick={() => handleJumpToBranch(steps)}
+                        className={cn(
+                          "px-1.5 py-0.5 text-[9px] font-bold uppercase cyber-chamfer-sm border transition-colors",
+                          isBranchSelected
+                            ? "bg-accent text-accent-foreground border-accent"
+                            : "bg-card text-foreground border-border hover:border-accent/40"
+                        )}
+                        title={`Focus on Subquery Branch ${index} (${steps.map((s) => s.step_type).join(" → ")})`}
+                      >
+                        Q{index}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 3. Post-Branch Stages (Fusion, Generation) */}
+                {toolbarStages.postSteps.map((step) => {
+                  const shortName = STEP_SHORT_NAMES[step.step_type] || step.step_type;
+                  const isSelected = selectedTarget?.stepId === step.id;
+                  return (
+                    <button
+                      key={step.id}
+                      onClick={() => handleJumpToStage(step)}
+                      className={cn(
+                        "px-1.5 py-0.5 text-[9px] font-bold uppercase cyber-chamfer-sm border transition-colors",
+                        isSelected
+                          ? "bg-accent text-accent-foreground border-accent"
+                          : "bg-secondary text-muted-foreground border-border hover:text-foreground hover:border-accent/40"
+                      )}
+                      title={`Focus on Stage #${step.sequence}: ${step.step_type}`}
+                    >
+                      #{step.sequence} {shortName}
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </div>
         </div>
 

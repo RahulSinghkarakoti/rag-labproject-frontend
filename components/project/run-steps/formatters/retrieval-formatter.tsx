@@ -29,11 +29,21 @@ export function RetrievalFormatter({ data, variant, selectedItemIndex }: Retriev
       queries = [data];
     }
 
+    const subqueryIndex = typeof data === "object" && data !== null ? data.subquery_index : undefined;
+    const totalSubqueries = typeof data === "object" && data !== null ? data.total_subqueries : undefined;
+
     return (
       <div className="space-y-2 font-mono">
-        <div className="text-[10px] text-muted-foreground uppercase flex items-center gap-1.5 font-bold">
-          <Database className="h-3.5 w-3.5" />
-          Execution Search Queries ({queries.length})
+        <div className="text-[10px] text-muted-foreground uppercase flex items-center justify-between font-bold">
+          <span className="flex items-center gap-1.5">
+            <Database className="h-3.5 w-3.5" />
+            Execution Search Queries ({queries.length})
+          </span>
+          {subqueryIndex && totalSubqueries && (
+            <span className="px-1.5 py-0.5 bg-accent/15 border border-accent/30 text-accent font-bold text-[9px]">
+              Subquery [{subqueryIndex}/{totalSubqueries}]
+            </span>
+          )}
         </div>
         <div className="space-y-1.5">
           {queries.map((q, idx) => (

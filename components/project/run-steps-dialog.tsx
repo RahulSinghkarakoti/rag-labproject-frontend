@@ -26,6 +26,7 @@ import {
   XCircle,
   Loader2,
   RefreshCw,
+  GitMerge,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useThreadStore, isUuid } from "@/lib/thread-store";
@@ -49,6 +50,7 @@ const STEP_ICONS: Record<string, any> = {
   transformation: Sparkles,
   retrieval: Database,
   reranking: Filter,
+  fusion: GitMerge,
   generation: Cpu,
   context: Layers,
 };
@@ -59,6 +61,7 @@ const STEP_TITLES: Record<string, string> = {
   transformation: "Query Transformation",
   retrieval: "Knowledge Retrieval",
   reranking: "Candidate Reranking",
+  fusion: "Candidate Fusion",
   context: "Context Assembly",
   generation: "LLM Generation",
 };
@@ -473,8 +476,19 @@ export function RunStepsDialog({
                   <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-border shrink-0">
                     {effectiveRunDetails.steps.map((step) => {
                       const Icon = STEP_ICONS[step.step_type] || Code2;
-                      const title = STEP_TITLES[step.step_type] || step.step_type.replace(/_/g, " ");
+                      let title = STEP_TITLES[step.step_type] || step.step_type.replace(/_/g, " ");
+                      if (step.input?.subquery_index && step.input?.total_subqueries) {
+                        const shortType =
+                          step.step_type === "retrieval"
+                            ? "Retrieval"
+                            : step.step_type === "reranking"
+                            ? "Rerank"
+                            : title;
+                        title = `${shortType} [${step.input.subquery_index}/${step.input.total_subqueries}]`;
+                      }
                       const isActive = activeStepId === step.id;
+                      const isSubquery = !!(step.input?.subquery_index && step.input?.total_subqueries);
+                      const subqueryIdx = step.input?.subquery_index;
                       return (
                         <button
                           key={step.id}
@@ -486,13 +500,19 @@ export function RunStepsDialog({
                             "px-3 py-2 text-xs flex items-center gap-2 whitespace-nowrap border-b-2 transition-colors shrink-0",
                             isActive
                               ? "border-accent text-accent"
-                              : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
+                              : "border-transparent text-muted-foreground hover:text-foreground hover:border-border",
+                            isSubquery && "bg-secondary/20"
                           )}
                         >
                           <Icon className="h-4 w-4" />
                           <span className="font-bold uppercase">
                             {step.sequence}. {title}
                           </span>
+                          {isSubquery && (
+                            <span className="px-1 py-0.2 bg-accent/15 border border-accent/30 text-accent font-bold text-[9px]">
+                              B{subqueryIdx}
+                            </span>
+                          )}
                         </button>
                       );
                     })}

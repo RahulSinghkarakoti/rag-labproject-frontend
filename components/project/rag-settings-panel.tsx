@@ -106,8 +106,6 @@ const MODEL_OPTIONS: Record<LLMProvider, { value: string; label: string }[]> = {
     { value: "openai/gpt-oss-20b", label: "GPT-OSS 20B" },
   ],
   gemini: [
-    { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
-    { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
     { value: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
     { value: "gemini-3.7-flash", label: "Gemini 3.7 Flash" },
     { value: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
@@ -396,6 +394,66 @@ function ToggleRow({
   );
 }
 
+function CyberSwitch({
+  checked,
+  onChange,
+  label,
+  id,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label?: string;
+  id?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label ?? "Toggle switch"}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "group relative inline-flex h-6 w-12 shrink-0 cursor-pointer items-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent cyber-chamfer-sm border disabled:cursor-not-allowed disabled:opacity-50",
+        checked
+          ? "border-accent bg-accent/20 shadow-[0_0_10px_rgba(var(--accent-rgb,59,130,246),0.25)]"
+          : "border-[#333348] bg-[#0e0e16] hover:border-[#484860]"
+      )}
+    >
+      {/* Background Track Status Label */}
+      <span
+        className={cn(
+          "absolute text-[8px] font-black tracking-widest uppercase transition-opacity duration-200 select-none",
+          checked
+            ? "left-1.5 text-accent opacity-100"
+            : "right-1.5 text-muted-foreground/60 opacity-100"
+        )}
+      >
+        {checked ? "AI" : "OFF"}
+      </span>
+
+      {/* Sliding Thumb */}
+      <span
+        className={cn(
+          "pointer-events-none flex size-4.5 items-center justify-center transition-transform duration-200 ease-out cyber-chamfer-sm shadow-sm",
+          checked
+            ? "translate-x-6.5 bg-accent text-[#0a0a0f] shadow-[0_0_8px_var(--accent)]"
+            : "translate-x-1 bg-[#252535] text-muted-foreground group-hover:bg-[#323245]"
+        )}
+      >
+        {checked ? (
+          <Sparkles className="size-2.5 fill-current animate-pulse" />
+        ) : (
+          <SlidersHorizontal className="size-2.5" />
+        )}
+      </span>
+    </button>
+  );
+}
+
 interface SectionAccordionProps {
   title: string;
   badge?: string;
@@ -529,7 +587,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
 
   const values: ProjectConfig = config ?? defaultProjectConfig;
 
-  const updateSection = <K extends keyof ProjectConfig>(
+  const updateSection = <K extends "query_transformation" | "retrieval" | "reranking" | "generation">(
     section: K,
     patch: Partial<ProjectConfig[K]>
   ) => {
@@ -537,7 +595,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
     const nextConfig: ProjectConfig = {
       ...values,
       [section]: {
-        ...values[section],
+        ...(values[section] as any),
         ...patch,
       },
     };
@@ -550,6 +608,24 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
   const currentModeInfo = QUERY_TRANSFORMATION_MODES.find(
     (m) => m.value === values.query_transformation.mode
   );
+
+  const showQueryCount =
+    values.query_transformation.mode === "multi_query" ||
+    values.query_transformation.mode === "sub_queries" ||
+    values.query_transformation.mode === "hyde";
+
+  const promptTemplatePlaceholder = useMemo(() => {
+    switch (values.query_transformation.mode) {
+      case "rewrite":
+        return "e.g. Rewrite into a single self-contained query: {query}";
+      case "step_back":
+        return "e.g. Step back and generate a broader conceptual question for: {query}";
+      case "hyde":
+        return "e.g. Write a hypothetical passage answering: {query}";
+      default:
+        return "e.g. Generate {count} diverse queries for: {query}";
+    }
+  }, [values.query_transformation.mode]);
 
   const readyAttachedKbs = useMemo(() => {
     if (!thread?.knowledge_bases) return [];
@@ -651,6 +727,93 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
 
       {/* Main Body */}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
+        {/* AI Auto-Config Mode Card */}
+        <div
+          className={cn(
+            "cyber-chamfer-sm border transition-all duration-300 p-3 space-y-2.5 relative overflow-hidden",
+            (values.auto_route ?? true)
+              ? "border-accent/60 bg-gradient-to-br from-[#121222] via-[#0f101a] to-[#0c0d16] shadow-sm shadow-accent/5"
+              : "border-[#2a2a3a] bg-[#12121a]/90 hover:border-[#38384d]"
+          )}
+        >
+          {/* Subtle accent corner glow when active */}
+          {(values.auto_route ?? true) && (
+            <div className="absolute -right-6 -top-6 size-16 rounded-full bg-accent/15 blur-lg pointer-events-none" />
+          )}
+
+          {/* Top row: Icon + Title + CyberSwitch */}
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className={cn(
+                  "flex size-6 shrink-0 items-center justify-center cyber-chamfer-sm border transition-colors",
+                  (values.auto_route ?? true)
+                    ? "border-accent/70 bg-accent/15 text-accent"
+                    : "border-[#2a2a3a] bg-[#1a1a26] text-muted-foreground"
+                )}
+              >
+                <Sparkles
+                  className={cn(
+                    "size-3.5",
+                    (values.auto_route ?? true) && "animate-pulse"
+                  )}
+                />
+              </div>
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="font-bold text-xs uppercase tracking-wide text-foreground truncate">
+                  AI AUTO-CONFIG
+                </span>
+                {(values.auto_route ?? true) && (
+                  <span className="text-[9px] px-1 py-0.2 bg-accent/20 text-accent border border-accent/40 font-mono shrink-0">
+                    ADAPTIVE
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <CyberSwitch
+              checked={values.auto_route ?? true}
+              onChange={(nextChecked) => {
+                if (!threadId) return;
+                const newCfg = { ...values, auto_route: nextChecked };
+                updateConfig(threadId, newCfg);
+                void saveThreadConfig(threadId, newCfg);
+              }}
+              label="Toggle AI Auto-Config"
+            />
+          </div>
+
+          {/* Status Bar */}
+          <div className="flex items-center justify-between pt-1.5 border-t border-[#1e1e2c] text-[10px]">
+            <span className="text-muted-foreground uppercase flex items-center gap-1.5">
+              {(values.auto_route ?? true) ? (
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                </span>
+              ) : (
+                <span className="inline-flex rounded-full h-2 w-2 bg-amber-500/80" />
+              )}
+              ROUTING STATUS:
+            </span>
+            {(values.auto_route ?? true) ? (
+              <span className="text-emerald-400 font-bold uppercase tracking-wider">
+                [ACTIVE: AI-DRIVEN]
+              </span>
+            ) : (
+              <span className="text-amber-400 font-bold uppercase tracking-wider">
+                [MANUAL OVERRIDE]
+              </span>
+            )}
+          </div>
+
+          {/* Description Hint */}
+          <p className="text-[10px] text-muted-foreground leading-relaxed">
+            {(values.auto_route ?? true)
+              ? "AI evaluates each question and attached files to dynamically tune and sync optimal RAG pipeline settings in real time."
+              : "Manual mode active. Sliders and dropdowns retain their current values and are not altered by the AI."}
+          </p>
+        </div>
         {readyAttachedKbs.length > 0 && (
           <SectionAccordion
             title="KNOWLEDGE_BASES"
@@ -784,25 +947,27 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
 
               {values.query_transformation.mode !== "none" && (
                 <>
-                  <SliderField
-                    label="Query Count"
-                    value={values.query_transformation.query_count}
-                    min={1}
-                    max={10}
-                    hint="1 - 10 queries"
-                    info={{
-                      description: "The number of alternative queries or sub-questions generated during transformation.",
-                      whenInPicture: "Active when transformation mode is Multi-Query, Sub-Queries, or Step-Back.",
-                      desiredValue: "2 - 4 queries (Default: 3).",
-                      impactOnOutput: "Higher values (4-10) maximize recall by searching diverse angles, but multiply retrieval deduplication work and latency. Lower values (1-2) offer faster execution with tighter search focus.",
-                      consequences: "Setting above 5 increases retrieval latency and risks pulling in tangentially related or noisy chunks.",
-                    }}
-                    onChange={(query_count) =>
-                      updateSection("query_transformation", {
-                        query_count: Math.min(10, Math.max(1, query_count)),
-                      })
-                    }
-                  />
+                  {showQueryCount && (
+                    <SliderField
+                      label="Query Count"
+                      value={values.query_transformation.query_count}
+                      min={1}
+                      max={10}
+                      hint="1 - 10 queries"
+                      info={{
+                        description: "The number of alternative queries or sub-questions generated during transformation.",
+                        whenInPicture: "Active when transformation mode is Multi-Query, Sub-Queries, or HyDE.",
+                        desiredValue: "2 - 4 queries (Default: 3).",
+                        impactOnOutput: "Higher values (4-10) maximize recall by searching diverse angles, but multiply retrieval deduplication work and latency. Lower values (1-2) offer faster execution with tighter search focus.",
+                        consequences: "Setting above 5 increases retrieval latency and risks pulling in tangentially related or noisy chunks.",
+                      }}
+                      onChange={(query_count) =>
+                        updateSection("query_transformation", {
+                          query_count: Math.min(10, Math.max(1, query_count)),
+                        })
+                      }
+                    />
+                  )}
 
                   <ToggleRow
                     label="Include Original Query"
@@ -825,7 +990,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                       <span className="flex items-center uppercase font-bold text-foreground">Custom Prompt Template<FieldInfoButton label="Custom Prompt Template" info={{
                         description: "An optional custom prompt template overriding system instructions for query rewriting.",
                         whenInPicture: "Step 1 transformation when you need specialized domain prompt instructions or language translation rules.",
-                        desiredValue: "Leave empty (uses optimized default prompt), or specify instructions containing {query} and {count}.",
+                        desiredValue: "Leave empty (uses optimized default prompt), or specify instructions containing {query} (and {count} for multi-query modes).",
                         impactOnOutput: "Allows enforcing domain extraction rules, language translation, or strict question decomposition.",
                         consequences: "If template instructions fail to output distinct separated queries, query parsing may fail and fallback to the original query.",
                       }} /></span>
@@ -833,7 +998,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                     <Textarea
                       aria-label="Custom prompt template"
                       value={values.query_transformation.prompt_template ?? ""}
-                      placeholder="e.g. Rewrite query: {query} count: {count}"
+                      placeholder={promptTemplatePlaceholder}
                       onChange={(event) => {
                         const text = event.target.value;
                         updateSection("query_transformation", {
@@ -900,10 +1065,10 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                     min={1}
                     max={100}
                     step={1}
-                    hint="Candidates"
+                    hint={values.reranking.enabled ? "Candidate floor" : "Final context"}
                     info={{
                       description: "The target number of top-ranked document passages returned by retrieval.",
-                      whenInPicture: "When Reranking is OFF, this is the exact number of chunks passed to the LLM. When Reranking is ON, it serves as a safety floor ensuring retrieval never fetches fewer than Top K candidates.",
+                      whenInPicture: "When Reranking is OFF, this is the exact number of chunks passed to the LLM. When Reranking is ON, it serves as a candidate safety floor (the final count passed to LLM is determined by Reranker Top N).",
                       desiredValue: "4 - 8 passages (Default: 4).",
                       impactOnOutput: "Higher values (10-20) provide broader background context but increase token costs and risk attention dilution. Lower values (2-4) provide concise, focused context.",
                       consequences: "Setting too low (< 3) often starves the LLM of necessary context, forcing it to state that it cannot answer or to hallucinate missing facts.",
@@ -938,26 +1103,40 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                   )}
                 </div>
                 {values.retrieval.strategy !== "sparse" && (
-                  <SliderField
-                    label="Sim Threshold"
-                    value={values.retrieval.similarity_threshold ?? 0.7}
-                    min={-1}
-                    max={1}
-                    step={0.05}
-                    hint="-1.0 Loose · 1.0 Strict"
-                    info={{
-                      description: "Minimum cosine similarity score required for a dense vector chunk to be accepted as a candidate passage.",
-                      whenInPicture: "Applied immediately after vector search in dense, hybrid, and MMR strategies.",
-                      desiredValue: "0.2 to 0.5 for typical sentence-transformer embeddings (or -1.0 to disable cutoff).",
-                      impactOnOutput: "Higher values (> 0.7) discard marginally relevant chunks, keeping context ultra-clean. Lower values (< 0.2) ensure recall when questions don't share identical phrasing with documents.",
-                      consequences: "Setting too high (> 0.85) will discard all candidates, returning 0 documents and causing the model to answer that it lacks information.",
-                    }}
-                    onChange={(similarity_threshold) =>
-                      updateSection("retrieval", {
-                        similarity_threshold: Math.min(1, Math.max(-1, similarity_threshold)),
-                      })
-                    }
-                  />
+                  <div className="space-y-2 border border-[#2a2a3a] bg-[#12121a]/80 p-2 cyber-chamfer-sm">
+                    <ToggleRow
+                      label="Similarity Filter"
+                      description="Filter out chunks below minimum cosine similarity"
+                      checked={values.retrieval.similarity_threshold !== null}
+                      onChange={(enabled) =>
+                        updateSection("retrieval", {
+                          similarity_threshold: enabled ? 0.3 : null,
+                        })
+                      }
+                      info={{
+                        description: "Minimum cosine similarity score required for a dense vector chunk to be accepted as a candidate passage.",
+                        whenInPicture: "Applied immediately after vector search in dense, hybrid, and MMR strategies.",
+                        desiredValue: "Disabled (no filtering, default) or 0.2 to 0.4 for typical sentence-transformer embeddings.",
+                        impactOnOutput: "Higher values discard marginally relevant chunks, keeping context clean. Disabling guarantees recall when questions don't share identical phrasing with documents.",
+                        consequences: "Setting too high (> 0.7) will discard all candidates, returning 0 documents and causing the model to answer that it lacks information.",
+                      }}
+                    />
+                    {values.retrieval.similarity_threshold !== null && (
+                      <SliderField
+                        label="Min Score"
+                        value={values.retrieval.similarity_threshold}
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        hint="-1.0 Loose · 1.0 Strict"
+                        onChange={(similarity_threshold) =>
+                          updateSection("retrieval", {
+                            similarity_threshold: Math.min(1, Math.max(-1, similarity_threshold)),
+                          })
+                        }
+                      />
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1080,7 +1259,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                     hint="1 - 200 passages"
                     info={{
                       description: "The final number of top-scoring passages kept after cross-encoder reranking to feed into the generation prompt.",
-                      whenInPicture: "Active when Reranking is enabled; supersedes Top K for final prompt context assembly.",
+                      whenInPicture: "Active when Reranking is enabled; determines the final context document count passed to LLM.",
                       desiredValue: "3 - 6 passages (Default: 4 or 5).",
                       impactOnOutput: "Higher values (8-15) give the LLM more supporting evidence across multiple documents. Lower values (2-4) force concise, laser-focused answers.",
                       consequences: "Setting this too low (1 or 2) starves the LLM of necessary supporting context, forcing hallucinations or incomplete answers.",
@@ -1089,21 +1268,6 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                       updateSection("reranking", {
                         top_n: Math.min(200, Math.max(1, top_n)),
                       })
-                    }
-                  />
-
-                  <ToggleRow
-                    label="Return Documents"
-                    description="Include reranked passages in result"
-                    info={{
-                      description: "Whether the full document metadata and text snippets are returned in the API response payload.",
-                      whenInPicture: "Emitted in the final response payload after generation completes.",
-                      desiredValue: "Enabled (Checked).",
-                      impactOnOutput: "Required for the UI to display interactive source document drawers, text highlights, and chunk inspection.",
-                    }}
-                    checked={values.reranking.return_documents}
-                    onChange={(return_documents) =>
-                      updateSection("reranking", { return_documents })
                     }
                   />
                 </>
@@ -1134,7 +1298,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                 onChange={(provider) => {
                   const newProvider = provider as LLMProvider;
                   const defaultModel =
-                    MODEL_OPTIONS[newProvider]?.[0]?.value || "gemini-2.5-flash";
+                    MODEL_OPTIONS[newProvider]?.[0]?.value || "gemini-3.8-flash";
                   updateSection("generation", {
                     provider: newProvider,
                     llm_model: defaultModel,
@@ -1149,7 +1313,7 @@ export function RagSettingsPanel({ threadId }: { threadId: string | null }) {
                 info={{
                   description: "Specific LLM checkpoint used to generate the final response.",
                   whenInPicture: "Invoked during answer streaming.",
-                  desiredValue: "gemini-2.5-flash or openai/gpt-oss-120b for fast conversational answers; gemini-2.5-pro for complex multi-document analysis.",
+                  desiredValue: "gemini-3.8-flash or openai/gpt-oss-120b for fast conversational answers; gemini-3.7-flash for complex multi-document analysis.",
                   impactOnOutput: "Larger models adhere more faithfully to strict document constraints and complex reasoning instructions.",
                 }}
                 onChange={(llm_model) =>

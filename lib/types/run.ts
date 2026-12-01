@@ -1,6 +1,7 @@
 export type RunStep = {
   id: string;
   run_id: string;
+  parent_step_id?: string | null;
   step_type: string;
   sequence: number;
   status: string;

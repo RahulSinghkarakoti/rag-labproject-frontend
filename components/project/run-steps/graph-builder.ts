@@ -1,6 +1,12 @@
 import { MarkerType, type Node, type Edge } from "@xyflow/react";
 import type { RunDetails, RunStep } from "@/lib/thread-api";
-import type { DataArtifactNodeData, StepProcessNodeData, SelectedNodeTarget } from "./types";
+import type {
+  DataArtifactNodeData,
+  StepProcessNodeData,
+  SelectedNodeTarget,
+  ChunksContainerNodeData,
+  ChunkMiniBoxItem,
+} from "./types";
 
 export type FlowchartLayoutMode = "rows" | "horizontal";
 
@@ -13,13 +19,142 @@ export interface GraphThemeTokens {
 
 const STEP_TITLES: Record<string, string> = {
   memory: "Conversation Memory",
+  routing: "AI Query Routing",
   query_transformation: "Query Transformation",
   transformation: "Query Transformation",
   retrieval: "Knowledge Retrieval",
   reranking: "Candidate Reranking",
+  fusion: "Candidate Fusion",
   context: "Context Assembly",
   generation: "LLM Generation",
 };
+
+export interface PipelineBranchStructure {
+  memoryStep?: RunStep;
+  isBranching: boolean;
+  preBranchSteps: RunStep[];
+  branchLanes: Map<number, RunStep[]>; // 1-indexed branch index -> steps in branch
+  postBranchSteps: RunStep[];
+  totalBranches: number;
+}
+
+export function detectPipelineStructure(steps: RunStep[]): PipelineBranchStructure {
+  const memoryStep = steps.find((s) => s.step_type === "memory");
+  const executionSteps = steps.filter((s) => s.step_type !== "memory");
+
+  // 1. Check explicit subquery tagging
+  const explicitSubquerySteps = executionSteps.filter(
+    (s) => s.input?.subquery_index && s.input?.total_subqueries && s.input.total_subqueries > 1
+  );
+
+  if (explicitSubquerySteps.length > 0) {
+    const totalBranches = explicitSubquerySteps[0].input.total_subqueries as number;
+    const firstSubqueryIdx = executionSteps.findIndex(
+      (s) => s.input?.subquery_index && s.input?.total_subqueries && s.input.total_subqueries > 1
+    );
+    let lastSubqueryIdx = -1;
+    for (let i = executionSteps.length - 1; i >= 0; i--) {
+      if (
+        executionSteps[i].input?.subquery_index &&
+        executionSteps[i].input?.total_subqueries &&
+        executionSteps[i].input.total_subqueries > 1
+      ) {
+        lastSubqueryIdx = i;
+        break;
+      }
+    }
+
+    const preBranchSteps: RunStep[] = [];
+    const branchLanes = new Map<number, RunStep[]>();
+    const postBranchSteps: RunStep[] = [];
+
+    for (let i = 1; i <= totalBranches; i++) {
+      branchLanes.set(i, []);
+    }
+
+    executionSteps.forEach((step, idx) => {
+      if (idx < firstSubqueryIdx) {
+        preBranchSteps.push(step);
+      } else if (idx <= lastSubqueryIdx) {
+        const bIdx = step.input?.subquery_index || 1;
+        const lane = branchLanes.get(bIdx) || [];
+        lane.push(step);
+        branchLanes.set(bIdx, lane);
+      } else {
+        postBranchSteps.push(step);
+      }
+    });
+
+    return {
+      memoryStep,
+      isBranching: true,
+      preBranchSteps,
+      branchLanes,
+      postBranchSteps,
+      totalBranches,
+    };
+  }
+
+  // 2. Check implicit multi-retrieval structure (for existing or past runs)
+  const retrievalIndices = executionSteps
+    .map((s, idx) => (s.step_type === "retrieval" ? idx : -1))
+    .filter((idx) => idx !== -1);
+
+  if (retrievalIndices.length > 1) {
+    const totalBranches = retrievalIndices.length;
+    const firstRetrievalIdx = retrievalIndices[0];
+
+    const preBranchSteps = executionSteps.slice(0, firstRetrievalIdx);
+
+    // Look for post-branch collector step (fusion, context, or generation)
+    const postBranchStartIdx = executionSteps.findIndex(
+      (s, idx) =>
+        idx > firstRetrievalIdx &&
+        (s.step_type === "fusion" || s.step_type === "context" || s.step_type === "generation")
+    );
+
+    const endBranchIdx =
+      postBranchStartIdx !== -1 ? postBranchStartIdx : executionSteps.length;
+    const postBranchSteps =
+      postBranchStartIdx !== -1 ? executionSteps.slice(postBranchStartIdx) : [];
+
+    const branchLanes = new Map<number, RunStep[]>();
+    for (let i = 1; i <= totalBranches; i++) {
+      branchLanes.set(i, []);
+    }
+
+    let currentLane = 0;
+    for (let i = firstRetrievalIdx; i < endBranchIdx; i++) {
+      const step = executionSteps[i];
+      if (step.step_type === "retrieval") {
+        currentLane += 1;
+      }
+      const laneIdx = Math.max(1, Math.min(totalBranches, currentLane));
+      const lane = branchLanes.get(laneIdx) || [];
+      lane.push(step);
+      branchLanes.set(laneIdx, lane);
+    }
+
+    return {
+      memoryStep,
+      isBranching: true,
+      preBranchSteps,
+      branchLanes,
+      postBranchSteps,
+      totalBranches,
+    };
+  }
+
+  // 3. Single linear pipeline (no branching)
+  return {
+    memoryStep,
+    isBranching: false,
+    preBranchSteps: executionSteps,
+    branchLanes: new Map(),
+    postBranchSteps: [],
+    totalBranches: 1,
+  };
+}
 
 export function getStepOutputItems(step: RunStep): unknown[] | null {
   const output = step.output;
@@ -44,6 +179,7 @@ export function getStepOutputItems(step: RunStep): unknown[] | null {
     if (Array.isArray(obj.transformed_queries)) return obj.transformed_queries;
     if (Array.isArray(obj.retrieved_documents)) return obj.retrieved_documents;
     if (Array.isArray(obj.reranked_documents)) return obj.reranked_documents;
+    if (Array.isArray(obj.fused_documents)) return obj.fused_documents;
     if (Array.isArray(obj.documents)) return obj.documents;
     if (Array.isArray(obj.queries)) return obj.queries;
     if (Array.isArray(obj.items)) return obj.items;
@@ -51,6 +187,53 @@ export function getStepOutputItems(step: RunStep): unknown[] | null {
   }
 
   return null;
+}
+
+export function buildChunkMiniBoxes(
+  rawItems: unknown[],
+  stepType: string
+): ChunkMiniBoxItem[] {
+  const type = stepType.toLowerCase();
+  const isRerank = type.includes("rerank");
+
+  return rawItems.map((item, idx) => {
+    if (typeof item === "object" && item !== null) {
+      const doc = item as Record<string, any>;
+      const rawScore =
+        doc.rerank_score ?? doc.score ?? doc.relevance_score ?? doc.metadata?.score;
+      const score = typeof rawScore === "number" ? rawScore : undefined;
+      const docName =
+        doc.name ||
+        doc.title ||
+        doc.metadata?.document_name ||
+        (doc.id ? `Doc ${String(doc.id).slice(0, 8)}` : `Chunk #${idx + 1}`);
+      const snippet = doc.snippet || doc.content || doc.text || doc.page_content || "";
+      const previewText =
+        typeof snippet === "string"
+          ? snippet.length > 90
+            ? snippet.slice(0, 90) + "..."
+            : snippet
+          : "";
+
+      return {
+        index: idx,
+        label: isRerank ? `Rank #${idx + 1}` : `Chunk #${idx + 1}`,
+        docName,
+        score,
+        rank: isRerank ? idx + 1 : undefined,
+        previewText,
+        fullData: item,
+      };
+    }
+
+    return {
+      index: idx,
+      label: `Item #${idx + 1}`,
+      docName: `Chunk #${idx + 1}`,
+      previewText: String(item),
+      fullData: item,
+    };
+  });
 }
 
 export function buildPipelineGraph(
@@ -82,14 +265,26 @@ export function buildPipelineGraph(
 
   const HORIZ_INTERNAL_GAP = 32;
   const HORIZ_STAGE_GAP = 68;
-  const HORIZ_CENTER_Y = 160;
-  let horizCurrentX = 40;
 
   // Track output node IDs for each step to connect lineage to downstream stages
   const stepOutputNodeIds: Record<string, string[]> = {};
 
-  steps.forEach((step, idx) => {
-    const title = STEP_TITLES[step.step_type] || step.step_type.replace(/_/g, " ");
+  // Helper to render all nodes & internal edges for a single step at (startX, centerY)
+  function renderStep(
+    step: RunStep,
+    startX: number,
+    centerY: number
+  ): { stepWidth: number; endX: number } {
+    let title = STEP_TITLES[step.step_type] || step.step_type.replace(/_/g, " ");
+    if (step.input?.subquery_index && step.input?.total_subqueries) {
+      const shortType =
+        step.step_type === "retrieval"
+          ? "Retrieval"
+          : step.step_type === "reranking"
+          ? "Rerank"
+          : title;
+      title = `${shortType} [${step.input.subquery_index}/${step.input.total_subqueries}]`;
+    }
     const isStepSelected =
       selectedTarget?.type === "step" && selectedTarget.stepId === step.id;
     const isInputSelected =
@@ -116,24 +311,62 @@ export function buildPipelineGraph(
       }
     }
 
-    // Determine output items (render all items for complete pipeline visibility)
+    // Determine output items
     const rawOutputItems = getStepOutputItems(step);
     const isArrayOutput = rawOutputItems !== null && rawOutputItems.length > 0;
-    const outputItems = isArrayOutput ? rawOutputItems : null;
-    const outputCount = outputItems !== null ? outputItems.length : 1;
+    const isChunkStep =
+      step.step_type.includes("retrieval") ||
+      step.step_type.includes("rerank") ||
+      step.step_type.includes("fusion");
 
-    // Calculate heights and positions along the flat horizontal conveyor line
-    const totalOutputHeight = outputCount * ESTIMATED_HEIGHT + (outputCount - 1) * ITEM_GAP_Y;
+    // Standard non-chunk array capping (e.g. for multiple transformed query strings)
+    const MAX_GRAPH_ITEMS = 3;
+    let outputItems: unknown[] | null = null;
+    if (isArrayOutput && rawOutputItems && !isChunkStep) {
+      if (rawOutputItems.length <= MAX_GRAPH_ITEMS) {
+        outputItems = rawOutputItems;
+      } else {
+        outputItems = [
+          ...rawOutputItems.slice(0, 2),
+          {
+            __is_overflow: true,
+            total: rawOutputItems.length,
+            remaining: rawOutputItems.length - 2,
+          },
+        ];
+      }
+    }
 
-    const inputPos = { x: horizCurrentX, y: HORIZ_CENTER_Y };
-    const stepPos = { x: horizCurrentX + INPUT_WIDTH + HORIZ_INTERNAL_GAP, y: HORIZ_CENTER_Y };
+    const CHUNKS_WIDTH = 270;
+    const CHUNKS_HEIGHT = 220;
+
+    const outputCount =
+      isChunkStep && isArrayOutput
+        ? 1
+        : outputItems !== null
+        ? outputItems.length
+        : 1;
+
+    // Calculate heights and positions
+    const totalOutputHeight =
+      isChunkStep && isArrayOutput
+        ? CHUNKS_HEIGHT
+        : outputCount * ESTIMATED_HEIGHT + (outputCount - 1) * ITEM_GAP_Y;
+
+    const inputPos = { x: startX, y: centerY };
+    const stepPos = { x: startX + INPUT_WIDTH + HORIZ_INTERNAL_GAP, y: centerY };
     const outputX = stepPos.x + STEP_WIDTH + HORIZ_INTERNAL_GAP;
     const outputPositions: { x: number; y: number }[] = [];
 
-    if (!isArrayOutput) {
-      outputPositions.push({ x: outputX, y: HORIZ_CENTER_Y });
+    if (isChunkStep && isArrayOutput) {
+      outputPositions.push({
+        x: outputX,
+        y: centerY - (CHUNKS_HEIGHT - ESTIMATED_HEIGHT) / 2,
+      });
+    } else if (!isArrayOutput) {
+      outputPositions.push({ x: outputX, y: centerY });
     } else {
-      const startY = HORIZ_CENTER_Y + (ESTIMATED_HEIGHT - totalOutputHeight) / 2;
+      const startY = centerY + (ESTIMATED_HEIGHT - totalOutputHeight) / 2;
       for (let j = 0; j < outputCount; j++) {
         outputPositions.push({
           x: outputX,
@@ -141,8 +374,6 @@ export function buildPipelineGraph(
         });
       }
     }
-
-    horizCurrentX = outputX + OUTPUT_WIDTH + HORIZ_STAGE_GAP;
 
     // 1. INPUT NODE
     const inputNodeId = `in-${step.id}`;
@@ -213,7 +444,67 @@ export function buildPipelineGraph(
     // 3. OUTPUT NODE(S)
     const currentStepOutputIds: string[] = [];
 
-    if (!isArrayOutput) {
+    if (isChunkStep && isArrayOutput && rawOutputItems) {
+      // Single scrollable parent container for all retrieved/reranked/fused chunks
+      const outputNodeId = `out-${step.id}`;
+      currentStepOutputIds.push(outputNodeId);
+
+      const isRerank = step.step_type.includes("rerank");
+      const isFusion = step.step_type.includes("fusion");
+      const subLabel = isFusion
+        ? `${rawOutputItems.length} fused candidates`
+        : isRerank
+        ? `${rawOutputItems.length} reranked candidates`
+        : `${rawOutputItems.length} retrieved passages`;
+
+      nodes.push({
+        id: outputNodeId,
+        type: "ragChunksNode",
+        position: outputPositions[0],
+        width: CHUNKS_WIDTH,
+        height: CHUNKS_HEIGHT,
+        initialWidth: CHUNKS_WIDTH,
+        initialHeight: CHUNKS_HEIGHT,
+        data: {
+          stepId: step.id,
+          stepSequence: step.sequence,
+          stepType: step.step_type,
+          variant: "output",
+          title,
+          subLabel,
+          totalCount: rawOutputItems.length,
+          items: buildChunkMiniBoxes(rawOutputItems, step.step_type),
+          selectedItemIndex:
+            selectedTarget?.type === "output" && selectedTarget.stepId === step.id
+              ? selectedTarget.itemIndex
+              : undefined,
+          isSelected: isOutputSelected,
+        } as ChunksContainerNodeData,
+      });
+
+      // EDGE 2: Step Process Node -> Chunks Container Node
+      edges.push({
+        id: `edge-${stepNodeId}-to-${outputNodeId}`,
+        source: stepNodeId,
+        target: outputNodeId,
+        sourceHandle: "right",
+        targetHandle: "left",
+        type: "smoothstep",
+        animated: isStepSelected || isOutputSelected,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: isStepSelected || isOutputSelected ? strokeActive : strokeNormal,
+        },
+        style: {
+          stroke: isStepSelected || isOutputSelected ? strokeActive : strokeNormal,
+          strokeWidth: isStepSelected || isOutputSelected ? 2.5 : 1.75,
+        },
+      });
+
+      stepOutputNodeIds[step.id] = currentStepOutputIds;
+      const endX = outputX + CHUNKS_WIDTH;
+      return { stepWidth: endX - startX, endX };
+    } else if (!isArrayOutput) {
       // Single output node
       const outputNodeId = `out-${step.id}`;
       currentStepOutputIds.push(outputNodeId);
@@ -260,7 +551,7 @@ export function buildPipelineGraph(
         },
       });
     } else {
-      // Multiple output nodes (one for each array item)
+      // Multiple output nodes (one for each array item, e.g. queries)
       outputItems!.forEach((item, itemIdx) => {
         const outputNodeId = `out-${step.id}-${itemIdx}`;
         currentStepOutputIds.push(outputNodeId);
@@ -322,32 +613,172 @@ export function buildPipelineGraph(
     }
 
     stepOutputNodeIds[step.id] = currentStepOutputIds;
+    const endX = outputX + OUTPUT_WIDTH;
+    return { stepWidth: endX - startX, endX };
+  }
 
-    // EDGE 3: Connect Output(s) of Stage N -> Input of Stage N+1 (Linear conveyor lineage)
-    // Note: Memory is isolated from the linear transformation conveyor;
-    // Memory context routes directly to Generation when Generation starts.
-    if (step.step_type !== "memory" && idx < steps.length - 1) {
-      const nextStep = steps[idx + 1];
-      const nextInputNodeId = `in-${nextStep.id}`;
+  // Connect source step's output(s) to target step's input node
+  function connectStepToStep(
+    sourceStep: RunStep,
+    targetStep: RunStep,
+    edgeLabel?: string
+  ) {
+    const sourceOutputIds = stepOutputNodeIds[sourceStep.id] || [];
+    const targetInputId = `in-${targetStep.id}`;
+    if (sourceOutputIds.length === 0) return;
 
-      // Horizontal conveyor: output nodes connect into the next stage input
-      const middleIdx = Math.floor(currentStepOutputIds.length / 2);
-      currentStepOutputIds.forEach((outNodeId, outIdx) => {
-        const isMiddle = outIdx === middleIdx;
+    const middleIdx = Math.floor(sourceOutputIds.length / 2);
+    sourceOutputIds.forEach((outNodeId, outIdx) => {
+      const isMiddle = outIdx === middleIdx;
+      edges.push({
+        id: `edge-lineage-${outNodeId}-to-${targetStep.id}`,
+        source: outNodeId,
+        target: targetInputId,
+        sourceHandle: "right",
+        targetHandle: "left",
+        type: "smoothstep",
+        animated: true,
+        label: isMiddle ? edgeLabel : undefined,
+        labelStyle: isMiddle
+          ? { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 700 }
+          : undefined,
+        labelBgStyle: isMiddle ? { fill: cardBg, fillOpacity: 0.95 } : undefined,
+        labelBgPadding: isMiddle ? ([4, 2] as [number, number]) : undefined,
+        style: {
+          stroke: strokeActive,
+          strokeWidth: 2,
+          strokeDasharray: "4 4",
+        },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: strokeActive,
+        },
+      });
+    });
+  }
+
+  // Use robust branch and memory structure detection
+  const structure = detectPipelineStructure(steps);
+  const { isBranching, preBranchSteps, branchLanes, postBranchSteps, totalBranches, memoryStep } =
+    structure;
+
+  let maxRenderedY = 160 + ESTIMATED_HEIGHT;
+  const pipelineStartX = 40;
+  let pipelineEndX = 40;
+
+  if (!isBranching) {
+    // -------------------------------------------------------------
+    // CLASSIC LINEAR CONVEYOR LAYOUT (Single-query execution steps)
+    // -------------------------------------------------------------
+    let horizCurrentX = pipelineStartX;
+    const HORIZ_CENTER_Y = 160;
+
+    preBranchSteps.forEach((step, idx) => {
+      const { endX } = renderStep(step, horizCurrentX, HORIZ_CENTER_Y);
+      horizCurrentX = endX + HORIZ_STAGE_GAP;
+
+      // Connect step N -> step N+1
+      if (idx < preBranchSteps.length - 1) {
+        const nextStep = preBranchSteps[idx + 1];
+        connectStepToStep(step, nextStep, "NEXT STAGE");
+      }
+    });
+
+    pipelineEndX = horizCurrentX;
+    maxRenderedY = HORIZ_CENTER_Y + ESTIMATED_HEIGHT;
+  } else {
+    // -------------------------------------------------------------
+    // PARALLEL MULTI-LANE DAG LAYOUT (Subquery & Multi-query pipelines)
+    // -------------------------------------------------------------
+    const LANE_GAP_Y = 270;
+    const HORIZ_CENTER_Y = Math.max(220, ((totalBranches - 1) / 2) * LANE_GAP_Y + 140);
+
+    let currentX = pipelineStartX;
+
+    // 1. Render Pre-Branch Stages (e.g. Query Transformation)
+    preBranchSteps.forEach((step, idx) => {
+      const { endX } = renderStep(step, currentX, HORIZ_CENTER_Y);
+      currentX = endX + HORIZ_STAGE_GAP;
+
+      if (idx < preBranchSteps.length - 1) {
+        connectStepToStep(step, preBranchSteps[idx + 1], "NEXT STAGE");
+      }
+    });
+
+    // 2. Render Parallel Subquery Branch Lanes
+    const branchStartX = currentX;
+    let maxBranchEndX = branchStartX;
+
+    for (let b = 1; b <= totalBranches; b++) {
+      const laneY = HORIZ_CENTER_Y + (b - 1 - (totalBranches - 1) / 2) * LANE_GAP_Y;
+      let laneX = branchStartX;
+      const laneSteps = branchLanes.get(b) || [];
+
+      laneSteps.forEach((step, sIdx) => {
+        const { endX } = renderStep(step, laneX, laneY);
+        laneX = endX + HORIZ_STAGE_GAP;
+
+        // Intra-branch connection (e.g. Retrieval -> Rerank within Branch b)
+        if (sIdx < laneSteps.length - 1) {
+          connectStepToStep(step, laneSteps[sIdx + 1], `Q${b} DOCS`);
+        }
+      });
+
+      if (laneX > maxBranchEndX) {
+        maxBranchEndX = laneX;
+      }
+      if (laneY + 220 > maxRenderedY) {
+        maxRenderedY = laneY + 220;
+      }
+    }
+
+    // 3. Render Post-Branch Stages (e.g. Candidate Fusion, Generation)
+    currentX = maxBranchEndX;
+    postBranchSteps.forEach((step, idx) => {
+      const { endX } = renderStep(step, currentX, HORIZ_CENTER_Y);
+      currentX = endX + HORIZ_STAGE_GAP;
+
+      // Connect Post-Branch steps sequentially (e.g. Fusion -> Generation)
+      if (idx < postBranchSteps.length - 1) {
+        const nextStep = postBranchSteps[idx + 1];
+        const edgeLabel = step.step_type === "fusion" ? "FUSED CONTEXT" : "NEXT STAGE";
+        connectStepToStep(step, nextStep, edgeLabel);
+      }
+    });
+
+    pipelineEndX = currentX;
+
+    // 4. DAG Lineage: Connect Query Transformation -> First step of each branch
+    const transformStep =
+      [...preBranchSteps].reverse().find((s) => s.step_type.includes("transform") || s.step_type.includes("query")) ||
+      preBranchSteps[preBranchSteps.length - 1];
+
+    if (transformStep) {
+      const transformOutIds = stepOutputNodeIds[transformStep.id] || [];
+
+      for (let b = 1; b <= totalBranches; b++) {
+        const laneSteps = branchLanes.get(b) || [];
+        if (laneSteps.length === 0) continue;
+        const firstBranchStep = laneSteps[0];
+        const targetInputId = `in-${firstBranchStep.id}`;
+
+        const sourceNodeId =
+          transformOutIds.length >= b
+            ? transformOutIds[b - 1]
+            : transformOutIds[0] || `step-${transformStep.id}`;
+
         edges.push({
-          id: `edge-lineage-${outNodeId}-to-${nextStep.id}`,
-          source: outNodeId,
-          target: nextInputNodeId,
+          id: `edge-branch-fork-${sourceNodeId}-to-${firstBranchStep.id}`,
+          source: sourceNodeId,
+          target: targetInputId,
           sourceHandle: "right",
           targetHandle: "left",
           type: "smoothstep",
           animated: true,
-          label: isMiddle ? "NEXT STAGE" : undefined,
-          labelStyle: isMiddle
-            ? { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 700 }
-            : undefined,
-          labelBgStyle: isMiddle ? { fill: cardBg, fillOpacity: 0.95 } : undefined,
-          labelBgPadding: isMiddle ? ([4, 2] as [number, number]) : undefined,
+          label: `Branch ${b} (Q${b})`,
+          labelStyle: { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 700 },
+          labelBgStyle: { fill: cardBg, fillOpacity: 0.95 },
+          labelBgPadding: [4, 2] as [number, number],
           style: {
             stroke: strokeActive,
             strokeWidth: 2,
@@ -358,40 +789,111 @@ export function buildPipelineGraph(
             color: strokeActive,
           },
         });
+      }
+    }
+
+    // 5. DAG Lineage: Connect Terminal step of each branch -> Fusion input
+    const fusionStep =
+      postBranchSteps.find((s) => s.step_type === "fusion") || postBranchSteps[0];
+
+    if (fusionStep) {
+      const targetInputId = `in-${fusionStep.id}`;
+
+      for (let b = 1; b <= totalBranches; b++) {
+        const laneSteps = branchLanes.get(b) || [];
+        if (laneSteps.length === 0) continue;
+        const terminalStep = laneSteps[laneSteps.length - 1];
+        const terminalOutIds = stepOutputNodeIds[terminalStep.id] || [];
+        if (terminalOutIds.length === 0) continue;
+
+        const middleIdx = Math.floor(terminalOutIds.length / 2);
+        const sourceNodeId = terminalOutIds[middleIdx];
+
+        edges.push({
+          id: `edge-branch-merge-${sourceNodeId}-to-${fusionStep.id}`,
+          source: sourceNodeId,
+          target: targetInputId,
+          sourceHandle: "right",
+          targetHandle: "left",
+          type: "smoothstep",
+          animated: true,
+          label: `Q${b} Candidates`,
+          labelStyle: { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 700 },
+          labelBgStyle: { fill: cardBg, fillOpacity: 0.95 },
+          labelBgPadding: [4, 2] as [number, number],
+          style: {
+            stroke: strokeActive,
+            strokeWidth: 2,
+            strokeDasharray: "4 4",
+          },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: strokeActive,
+          },
+        });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------
+  // DECOUPLED CONVERSATION MEMORY: Placed at bottom center with dual connections
+  // -------------------------------------------------------------
+  if (memoryStep) {
+    const memY = maxRenderedY + 120;
+    const memX = Math.max(40, (pipelineStartX + pipelineEndX) / 2 - 340);
+    renderStep(memoryStep, memX, memY);
+
+    const memoryOutIds = stepOutputNodeIds[memoryStep.id] || [];
+    const memorySourceId = memoryOutIds[0] || `step-${memoryStep.id}`;
+
+    // Connection 1: Memory -> Query Transformation (Conversation History for pronoun resolution)
+    const transformStep = steps.find(
+      (s) => s.step_type.includes("transform") || s.step_type.includes("query")
+    );
+    if (transformStep) {
+      edges.push({
+        id: `edge-memory-to-transform`,
+        source: memorySourceId,
+        target: `step-${transformStep.id}`,
+        sourceHandle: "top",
+        targetHandle: "bottom",
+        type: "smoothstep",
+        animated: true,
+        label: "Conversation History (Pronoun Resolution)",
+        labelStyle: { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 700 },
+        labelBgStyle: { fill: cardBg, fillOpacity: 0.95 },
+        labelBgPadding: [4, 2] as [number, number],
+        style: {
+          stroke: strokeActive,
+          strokeWidth: 2,
+          strokeDasharray: "4 4",
+        },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: strokeActive,
+        },
       });
     }
-  });
 
-  // Memory -> Generation direct connector:
-  // Memory is the first node; it connects directly to Generation when generation starts.
-  const memoryStep = steps.find((s) => s.step_type === "memory");
-  const generationStep = steps.find((s) => s.step_type === "generation");
-
-  if (memoryStep && generationStep) {
-    const isGenerationStarted =
-      generationStep.status === "running" || generationStep.status === "completed";
-
-    if (isGenerationStarted) {
-      const memoryOutIds = stepOutputNodeIds[memoryStep.id] || [];
-      const memorySourceId = memoryOutIds[0] || `step-${memoryStep.id}`;
-      const generationTargetId = `in-${generationStep.id}`;
-
+    // Connection 2: Memory -> LLM Generation (Dialogue context in prompt window)
+    const generationStep = steps.find((s) => s.step_type === "generation");
+    if (generationStep) {
       edges.push({
         id: `edge-memory-to-generation`,
         source: memorySourceId,
-        target: generationTargetId,
+        target: `step-${generationStep.id}`,
         sourceHandle: "top",
-        targetHandle: "top",
+        targetHandle: "bottom",
         type: "smoothstep",
         animated: true,
-        label: "MEMORY CONTEXT",
-        labelStyle: { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 800 },
+        label: "Chat Context (Prompt Window)",
+        labelStyle: { fill: strokeActive, fontSize: 9, fontFamily: "monospace", fontWeight: 700 },
         labelBgStyle: { fill: cardBg, fillOpacity: 0.95 },
-        labelBgPadding: [6, 3] as [number, number],
+        labelBgPadding: [4, 2] as [number, number],
         style: {
           stroke: strokeActive,
-          strokeWidth: 2.5,
-          strokeDasharray: "5 5",
+          strokeWidth: 2,
+          strokeDasharray: "4 4",
         },
         markerEnd: {
           type: MarkerType.ArrowClosed,
@@ -435,20 +937,40 @@ function extractInputSummary(step: RunStep): {
   }
 
   if (type.includes("retrieval")) {
+    const subIdx =
+      input.subquery_index && input.total_subqueries
+        ? ` [${input.subquery_index}/${input.total_subqueries}]`
+        : "";
     const queries = Array.isArray(input.queries) ? input.queries : [input.query || ""];
     return {
       badgeCount: queries.length,
-      subLabel: `${queries.length} search queries`,
+      subLabel: subIdx ? `Subquery${subIdx}` : `${queries.length} search queries`,
       previewText: queries.filter(Boolean).join(" | "),
     };
   }
 
   if (type.includes("reranking")) {
+    const subIdx =
+      input.subquery_index && input.total_subqueries
+        ? ` [${input.subquery_index}/${input.total_subqueries}]`
+        : "";
     const docCount = input.document_count ?? (Array.isArray(input.documents) ? input.documents.length : 0);
     return {
       badgeCount: docCount,
-      subLabel: `${docCount} candidate docs`,
-      previewText: `Evaluating ${docCount} candidates against search query`,
+      subLabel: subIdx ? `Subquery${subIdx} (${docCount} docs)` : `${docCount} candidate docs`,
+      previewText: input.query
+        ? `Scoring against subquery: "${input.query}"`
+        : `Evaluating ${docCount} candidates against search query`,
+    };
+  }
+
+  if (type.includes("fusion")) {
+    const subCount = input.subquery_count ?? (Array.isArray(input.queries) ? input.queries.length : null);
+    const mode = input.mode ? ` (${input.mode})` : "";
+    return {
+      badgeCount: subCount ?? undefined,
+      subLabel: subCount ? `Fusing candidates across ${subCount} subqueries${mode}` : "Candidate pool fusion",
+      previewText: Array.isArray(input.queries) ? input.queries.join(" • ") : "Fusing candidate pools",
     };
   }
 
@@ -556,6 +1078,20 @@ function extractOutputSummary(step: RunStep): {
     };
   }
 
+  if (type.includes("fusion")) {
+    let docs: any[] = [];
+    if (Array.isArray(output)) docs = output;
+    else if (Array.isArray(output.fused_documents)) docs = output.fused_documents;
+    else if (Array.isArray(output.documents)) docs = output.documents;
+
+    const method = output?.fusion_method ? ` (${output.fusion_method.replace(/_/g, " ")})` : "";
+    return {
+      badgeCount: docs.length,
+      subLabel: `${docs.length} fused candidates${method}`,
+      previewText: `Combined top ${docs.length} chunks without starvation`,
+    };
+  }
+
   if (type.includes("generation")) {
     const text = typeof output === "string" ? output : output.response || output.answer || "";
     return {
@@ -580,6 +1116,16 @@ function extractOutputItemSummary(
   previewText?: string;
 } {
   const type = stepType.toLowerCase();
+
+  // If overflow indicator item (capped to prevent vertical canvas blowout)
+  if (typeof item === "object" && item !== null && (item as any).__is_overflow) {
+    const overflow = item as any;
+    return {
+      label: `+${overflow.remaining} more items`,
+      subLabel: `${overflow.total} total items in this step`,
+      previewText: `Select this step to inspect all ${overflow.total} items in the presentation view.`,
+    };
+  }
 
   // If item is a string (e.g. transformed query string)
   if (typeof item === "string") {
@@ -633,6 +1179,26 @@ function extractOutputItemSummary(
       return {
         label: docName,
         subLabel: scoreStr ? `Rank #${index + 1} • ${scoreStr}` : `Rank #${index + 1}`,
+        previewText: snippet
+          ? typeof snippet === "string"
+            ? snippet.length > 120
+              ? snippet.slice(0, 120) + "..."
+              : snippet
+            : JSON.stringify(snippet)
+          : undefined,
+      };
+    }
+
+    if (type.includes("fusion")) {
+      const docName =
+        doc.name ||
+        doc.title ||
+        doc.metadata?.document_name ||
+        (doc.id ? `Chunk ${String(doc.id).slice(0, 8)}` : `Fused #${index + 1}`);
+      const snippet = doc.snippet || doc.content || doc.text || doc.page_content || "";
+      return {
+        label: docName,
+        subLabel: scoreStr ? `Fused #${index + 1} • ${scoreStr}` : `Fused #${index + 1}`,
         previewText: snippet
           ? typeof snippet === "string"
             ? snippet.length > 120

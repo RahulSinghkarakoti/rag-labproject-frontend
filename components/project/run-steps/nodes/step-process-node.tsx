@@ -15,15 +15,19 @@ import {
   Ban,
   SlidersHorizontal,
   Loader2,
+  GitMerge,
+  Compass,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { StepProcessNodeData } from "../types";
 
 const STEP_ICONS: Record<string, any> = {
+  routing: Compass,
   query_transformation: Sparkles,
   transformation: Sparkles,
   retrieval: Database,
   reranking: Filter,
+  fusion: GitMerge,
   generation: Cpu,
   context: Layers,
 };
@@ -57,6 +61,18 @@ export const StepProcessNode = memo(function StepProcessNode({
         position={Position.Left}
         className="!w-2.5 !h-2.5 !bg-accent !border-2 !border-background !rounded-none"
       />
+      <Handle
+        id="top"
+        type="target"
+        position={Position.Top}
+        className="!w-2 !h-2 !bg-accent !border-2 !border-background !rounded-none"
+      />
+      <Handle
+        id="bottom"
+        type="target"
+        position={Position.Bottom}
+        className="!w-2 !h-2 !bg-accent !border-2 !border-background !rounded-none"
+      />
 
       {/* Header Bar */}
       <div className="flex items-center justify-between pb-2 mb-2 border-b border-border/80">
@@ -64,6 +80,12 @@ export const StepProcessNode = memo(function StepProcessNode({
           <span className="px-1.5 py-0.5 bg-accent text-accent-foreground font-black text-[9px] tracking-wider uppercase">
             STEP #{step.sequence}
           </span>
+          {step.input?.subquery_index && (
+            <span className="px-1 py-0.5 bg-accent/20 text-accent font-bold text-[9px] border border-accent/40 shrink-0">
+              Q{step.input.subquery_index}
+              {step.input.total_subqueries ? `/${step.input.total_subqueries}` : ""}
+            </span>
+          )}
           <Icon className="h-4 w-4 text-accent shrink-0" />
           <span className="font-bold text-foreground uppercase truncate text-[11px] tracking-wide">
             {data.title}

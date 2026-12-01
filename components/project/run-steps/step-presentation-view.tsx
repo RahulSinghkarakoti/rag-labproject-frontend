@@ -79,7 +79,7 @@ export function StepPresentationView({
     if (type.includes("retrieval")) {
       return <RetrievalFormatter data={data} variant={variant} selectedItemIndex={itemIdx} />;
     }
-    if (type.includes("reranking")) {
+    if (type.includes("reranking") || type.includes("fusion")) {
       return <RerankingFormatter data={data} variant={variant} selectedItemIndex={itemIdx} />;
     }
     if (type.includes("generation")) {

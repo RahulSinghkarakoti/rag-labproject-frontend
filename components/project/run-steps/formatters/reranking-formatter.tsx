@@ -26,20 +26,35 @@ export function RerankingFormatter({ data, variant, selectedItemIndex }: Reranki
       typeof data === "object" && data !== null
         ? data.queries || (data.query ? [data.query] : [])
         : [];
+    const subqueryIndex = typeof data === "object" && data !== null ? data.subquery_index : undefined;
+    const totalSubqueries = typeof data === "object" && data !== null ? data.total_subqueries : undefined;
+    const fusionMethod = typeof data === "object" && data !== null ? data.fusion_method : undefined;
 
     return (
       <div className="space-y-2 font-mono">
         <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase">
           <span className="flex items-center gap-1.5 text-accent font-bold">
             <Filter className="h-3.5 w-3.5" />
-            Input Candidates for Reranking
+            {fusionMethod ? `Fusion Input Candidates` : `Input Candidates for Reranking`}
           </span>
-          {docCount !== null && (
-            <span className="px-2 py-0.5 bg-secondary text-accent font-bold text-[10px]">
-              {docCount} Candidates Evaluated
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {subqueryIndex && totalSubqueries && (
+              <span className="px-1.5 py-0.5 bg-accent/15 border border-accent/30 text-accent font-bold text-[9px]">
+                Subquery [{subqueryIndex}/{totalSubqueries}]
+              </span>
+            )}
+            {docCount !== null && (
+              <span className="px-2 py-0.5 bg-secondary text-accent font-bold text-[10px]">
+                {docCount} Candidates Evaluated
+              </span>
+            )}
+          </div>
         </div>
+        {fusionMethod && (
+          <div className="text-[10px] text-muted-foreground font-mono">
+            Strategy: <span className="text-foreground font-bold">{fusionMethod}</span>
+          </div>
+        )}
         {queries.length > 0 && (
           <div className="p-2.5 bg-card border border-border cyber-chamfer-sm text-xs space-y-1">
             <span className="text-[10px] text-muted-foreground uppercase block font-bold">Reranking Targets:</span>
@@ -54,10 +69,13 @@ export function RerankingFormatter({ data, variant, selectedItemIndex }: Reranki
 
   // Variant: output (Reranked candidate documents)
   let documents: any[] = [];
+  let fusionMethod: string | null = null;
   if (Array.isArray(data)) {
     documents = data;
   } else if (typeof data === "object" && data !== null) {
-    if (Array.isArray(data.reranked_documents)) documents = data.reranked_documents;
+    if (data.fusion_method) fusionMethod = data.fusion_method;
+    if (Array.isArray(data.fused_documents)) documents = data.fused_documents;
+    else if (Array.isArray(data.reranked_documents)) documents = data.reranked_documents;
     else if (Array.isArray(data.documents)) documents = data.documents;
     else if (Array.isArray(data.result)) documents = data.result;
     else documents = [data];
@@ -72,7 +90,7 @@ export function RerankingFormatter({ data, variant, selectedItemIndex }: Reranki
       <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase">
         <span className="flex items-center gap-1 text-accent font-bold">
           <Award className="h-3.5 w-3.5" />
-          Reranked Top Candidates ({documents.length})
+          {fusionMethod ? `Fused Candidates (${fusionMethod}) (${documents.length})` : `Reranked Top Candidates (${documents.length})`}
         </span>
       </div>
 
