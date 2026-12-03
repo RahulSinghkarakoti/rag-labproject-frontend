@@ -30,3 +30,11 @@ export type DocumentChunk = {
   embedding_model?: string | null;
   embedding_dimension?: number | null;
 };
+
+export interface PaginatedDocumentChunks {
+  items: DocumentChunk[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+}

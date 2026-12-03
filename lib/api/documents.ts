@@ -1,5 +1,9 @@
 import { api } from "./client";
-import type { DocumentItem, DocumentChunk } from "@/lib/types/document";
+import type {
+  DocumentItem,
+  DocumentChunk,
+  PaginatedDocumentChunks,
+} from "@/lib/types/document";
 
 export type UploadDocumentsResponse = {
   project_id: string;
@@ -17,10 +21,25 @@ export const documentApi = {
     api.get<DocumentItem>(
       `/projects/${projectId}/knowledge-bases/${kbId}/documents/${docId}`,
     ),
-  chunks: (projectId: string, kbId: string, docId: string, limit = 100, offset = 0) =>
-    api.get<DocumentChunk[]>(
-      `/projects/${projectId}/knowledge-bases/${kbId}/documents/${docId}/chunks?limit=${limit}&offset=${offset}`,
-    ),
+  chunks: (
+    projectId: string,
+    kbId: string,
+    docId: string,
+    limit = 20,
+    offset = 0,
+    search?: string,
+  ) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (search && search.trim()) {
+      params.set("search", search.trim());
+    }
+    return api.get<PaginatedDocumentChunks>(
+      `/projects/${projectId}/knowledge-bases/${kbId}/documents/${docId}/chunks?${params.toString()}`,
+    );
+  },
   reprocess: (projectId: string, kbId: string, docId: string) =>
     api.post<DocumentItem>(
       `/projects/${projectId}/knowledge-bases/${kbId}/documents/${docId}/reprocess`,
