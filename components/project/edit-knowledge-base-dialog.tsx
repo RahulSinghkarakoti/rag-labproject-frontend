@@ -16,7 +16,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useKnowledgeBaseStore } from "@/lib/store";
-import type { KnowledgeBase } from "@/lib/types/knowledge-base";
+import {
+  type KnowledgeBase,
+  SUPPORTED_EMBEDDING_MODELS,
+} from "@/lib/types/knowledge-base";
 
 interface EditKnowledgeBaseDialogProps {
   projectId: string;
@@ -51,7 +54,14 @@ export function EditKnowledgeBaseDialog({
       setStrategy(knowledgeBase.chunking_config?.strategy || "recursive");
       setChunkSize(knowledgeBase.chunking_config?.chunk_size || 1000);
       setChunkOverlap(knowledgeBase.chunking_config?.chunk_overlap || 200);
-      setEmbeddingModel(knowledgeBase.embedding_config?.model || "all-MiniLM-L6-v2");
+      const isKnownModel = SUPPORTED_EMBEDDING_MODELS.some(
+        (m) => m.id === knowledgeBase.embedding_config?.model
+      );
+      setEmbeddingModel(
+        isKnownModel
+          ? (knowledgeBase.embedding_config?.model as string)
+          : "all-MiniLM-L6-v2"
+      );
       setReindexDocuments(false);
       setError(null);
     }
@@ -178,10 +188,11 @@ export function EditKnowledgeBaseDialog({
                     onChange={(e) => setEmbeddingModel(e.target.value)}
                     className="w-full h-9 bg-input/50 border border-border text-foreground px-3 py-1 text-xs cyber-chamfer-sm font-mono"
                   >
-                    <option value="all-MiniLM-L6-v2">all-MiniLM-L6-v2 (384-dim, Fast)</option>
-                    <option value="text-embedding-3-small">OpenAI text-embedding-3-small (1536-dim)</option>
-                    <option value="text-embedding-3-large">OpenAI text-embedding-3-large (3072-dim)</option>
-                    <option value="embed-english-v3.0">Cohere embed-english-v3.0 (1024-dim)</option>
+                    {SUPPORTED_EMBEDDING_MODELS.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

@@ -1,3 +1,21 @@
+export const SUPPORTED_EMBEDDING_MODELS = [
+  {
+    id: "all-MiniLM-L6-v2",
+    name: "all-MiniLM-L6-v2",
+    label: "all-MiniLM-L6-v2 (384-dim, Fast)",
+    dimension: 384,
+  },
+  {
+    id: "BAAI/bge-large-en-v1.5",
+    name: "BAAI/bge-large-en-v1.5",
+    label: "BAAI/bge-large-en-v1.5 (1024-dim, High Accuracy)",
+    dimension: 1024,
+  },
+] as const;
+
+export type SupportedEmbeddingModelId =
+  (typeof SUPPORTED_EMBEDDING_MODELS)[number]["id"];
+
 export type ChunkingConfig = {
   strategy: "recursive" | "markdown" | "semantic" | "character";
   chunk_size: number;
