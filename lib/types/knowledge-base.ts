@@ -38,3 +38,20 @@ export type CreateKnowledgeBaseInput = {
   embedding_config: EmbeddingConfig;
   // indexing_config: IndexingConfig;
 };
+
+export type UpdateKnowledgeBaseInput = {
+  name?: string;
+  description?: string | null;
+  chunking_config?: ChunkingConfig;
+  embedding_config?: EmbeddingConfig;
+  reindex_documents?: boolean;
+};
+
+export type KnowledgeBaseStats = {
+  knowledge_base_id: string;
+  total_documents: number;
+  total_chunks: number;
+  total_tokens: number;
+  storage_size_bytes: number;
+  status_counts: Record<string, number>;
+};

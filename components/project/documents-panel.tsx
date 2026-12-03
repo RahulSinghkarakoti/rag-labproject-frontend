@@ -3,17 +3,31 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import {
   AlertCircle,
+  Eye,
   FolderOpen,
+  Layers,
   Loader2,
   Plus,
+  RotateCw,
   Trash2,
   UploadCloud,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { KnowledgeBaseSelector } from "./knowledge-base-selector";
 import { CreateKnowledgeBaseDialog } from "./create-knowledge-base-dialog";
+import { DocumentChunksDrawer } from "./document-chunks-drawer";
 import { isDocumentReady, useDocumentStore, useKnowledgeBaseStore } from "@/lib/store";
+import { documentApi } from "@/lib/api/documents";
+import type { DocumentItem } from "@/lib/types/document";
 import { useSSE } from "@/app/hooks/useSSE";
 
 interface DocumentsPanelProps {
@@ -35,6 +49,9 @@ const ACCEPT_FILE_TYPES = ".pdf,.txt,.text,.md,.markdown,.csv,application/pdf,te
 export function DocumentsPanel({ projectId, projectName }: DocumentsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isCreateKbOpen, setIsCreateKbOpen] = useState(false);
+  const [selectedDocForChunks, setSelectedDocForChunks] = useState<DocumentItem | null>(null);
+  const [documentToDelete, setDocumentToDelete] = useState<DocumentItem | null>(null);
+  const [reprocessingDocId, setReprocessingDocId] = useState<string | null>(null);
   const trackedDocumentIdsRef = useRef(new Set<string>());
   const previousSseStatusRef = useRef<string>("DISCONNECTED");
 
@@ -60,7 +77,36 @@ export function DocumentsPanel({ projectId, projectName }: DocumentsPanelProps) 
     []
   );
 
-  const { data: sseEvent, status: sseStatus, reconnect: reconnectSse, disconnect: disconnectSse } = useSSE<{
+  const handleReprocess = async (docId: string) => {
+    if (!selectedKbId) return;
+    setReprocessingDocId(docId);
+    try {
+      await documentApi.reprocess(projectId, selectedKbId, docId);
+      reconnectSse();
+      await fetchDocuments(projectId, selectedKbId);
+    } catch (err) {
+      console.error("Failed to reprocess document:", err);
+    } finally {
+      setReprocessingDocId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!documentToDelete || !selectedKbId) return;
+    try {
+      await deleteDocument(projectId, selectedKbId, documentToDelete.id);
+      setDocumentToDelete(null);
+    } catch (err) {
+      console.error("Failed to delete document:", err);
+    }
+  };
+
+  const {
+    data: sseEvent,
+    status: sseStatus,
+    reconnect: reconnectSse,
+    disconnect: disconnectSse,
+  } = useSSE<{
     document_id?: string;
     status?: string;
     filename?: string;
@@ -332,14 +378,42 @@ export function DocumentsPanel({ projectId, projectName }: DocumentsPanelProps) 
                     ) : null}
                   </div>
 
-                  <button
-                    type="button"
-                    aria-label={`Remove ${doc.name}`}
-                    className="p-1 text-muted-foreground opacity-0 transition-none hover:text-destructive group-hover:opacity-100"
-                    onClick={() => deleteDocument(projectId, selectedKbId, doc.id)}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-none">
+                    <button
+                      type="button"
+                      aria-label={`Inspect chunks for ${doc.name}`}
+                      title="Inspect chunks"
+                      className="p-1 text-muted-foreground hover:text-accent transition-none"
+                      onClick={() => setSelectedDocForChunks(doc)}
+                    >
+                      <Eye className="size-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label={`Reprocess ${doc.name}`}
+                      title="Reprocess & Re-embed"
+                      disabled={reprocessingDocId === doc.id}
+                      className="p-1 text-muted-foreground hover:text-accent transition-none"
+                      onClick={() => handleReprocess(doc.id)}
+                    >
+                      <RotateCw
+                        className={`size-3.5 ${
+                          reprocessingDocId === doc.id ? "animate-spin text-accent" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label={`Remove ${doc.name}`}
+                      title="Delete document"
+                      className="p-1 text-muted-foreground hover:text-destructive transition-none"
+                      onClick={() => setDocumentToDelete(doc)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -360,6 +434,51 @@ export function DocumentsPanel({ projectId, projectName }: DocumentsPanelProps) 
         open={isCreateKbOpen}
         onOpenChange={setIsCreateKbOpen}
       />
+
+      {selectedKbId && (
+        <DocumentChunksDrawer
+          projectId={projectId}
+          kbId={selectedKbId}
+          document={selectedDocForChunks}
+          open={Boolean(selectedDocForChunks)}
+          onOpenChange={(open) => !open && setSelectedDocForChunks(null)}
+        />
+      )}
+
+      <Dialog open={Boolean(documentToDelete)} onOpenChange={(open) => !open && setDocumentToDelete(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive flex items-center gap-2">
+              <Trash2 className="size-4" /> &gt; DELETE_DOCUMENT_CONFIRMATION
+            </DialogTitle>
+            <DialogDescription className="text-xs pt-1">
+              Are you sure you want to permanently delete{" "}
+              <span className="font-bold text-foreground">"{documentToDelete?.name}"</span>?
+              All associated vector chunks and embeddings will be purged.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDocumentToDelete(null)}
+              className="text-xs uppercase"
+            >
+              CANCEL
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleConfirmDelete}
+              className="text-xs font-bold uppercase tracking-wider"
+            >
+              CONFIRM_DELETE
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }

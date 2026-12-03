@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogBody,
@@ -15,9 +15,13 @@ import {
   FileText,
   Scissors,
   CheckCircle2,
+  HardDrive,
+  Hash,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { KnowledgeBase, DocumentItem } from "@/lib/store";
+import { knowledgeBaseApi } from "@/lib/api/knowledge-bases";
+import type { KnowledgeBase, KnowledgeBaseStats } from "@/lib/types/knowledge-base";
+import type { DocumentItem } from "@/lib/store";
 
 interface KbDetailsDialogProps {
   kb: KnowledgeBase | null;
@@ -33,6 +37,18 @@ export function KbDetailsDialog({
   documents = [],
 }: KbDetailsDialogProps) {
   const [isDescExpanded, setIsDescExpanded] = useState(false);
+  const [stats, setStats] = useState<KnowledgeBaseStats | null>(null);
+
+  useEffect(() => {
+    if (open && kb?.project_id && kb?.id) {
+      knowledgeBaseApi
+        .stats(kb.project_id, kb.id)
+        .then((res) => setStats(res))
+        .catch(() => setStats(null));
+    } else {
+      setStats(null);
+    }
+  }, [open, kb]);
 
   if (!kb) return null;
 
@@ -86,6 +102,36 @@ export function KbDetailsDialog({
         </DialogHeader>
 
         <DialogBody className="space-y-3">
+          {/* Storage & Index Metrics */}
+          {stats && (
+            <div className="cyber-chamfer-sm border border-accent/40 bg-accent/5 p-2.5 space-y-1.5 text-[10px]">
+              <div className="flex items-center gap-1.5 font-bold text-accent uppercase">
+                <HardDrive className="size-3" />
+                <span>&gt; LIVE_INDEX_METRICS</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-accent/20">
+                <div>
+                  <span className="text-muted-foreground uppercase">TOTAL_CHUNKS:</span>
+                  <p className="font-bold text-foreground mt-0.5">{stats.total_chunks}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground uppercase">TOTAL_TOKENS:</span>
+                  <p className="font-bold text-foreground mt-0.5">
+                    {stats.total_tokens > 1000
+                      ? `${(stats.total_tokens / 1000).toFixed(1)}k`
+                      : stats.total_tokens}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground uppercase">RAW_STORAGE:</span>
+                  <p className="font-bold text-foreground mt-0.5">
+                    {(stats.storage_size_bytes / 1024).toFixed(1)} KB
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Chunking Specification */}
           <div className="cyber-chamfer-sm border border-border bg-secondary/30 p-2.5 space-y-2">
             <div className="flex items-center gap-2 text-[11px] font-bold text-accent uppercase">
