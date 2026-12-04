@@ -41,6 +41,7 @@ function toThreadMessage(message: ThreadMessage): ThreadMessageLike {
           run_id: message.metadata?.run_id,
           interrupted_by_user: isInterrupted,
           context_window: (message.metadata as Record<string, unknown> | undefined)?.context_window,
+          duration_ms: (message.metadata as Record<string, unknown> | undefined)?.duration_ms,
         },
       },
     };
@@ -373,6 +374,7 @@ function RuntimeInner({
               }
               const finalContent = String(payload.response ?? streamedContent);
               streamedContent = finalContent;
+              const durationMs = typeof payload.duration_ms === "number" ? payload.duration_ms : undefined;
               yield {
                 content: [{ type: "text", text: finalContent }],
                 metadata: {
@@ -381,6 +383,7 @@ function RuntimeInner({
                     run_id: payload.run_id ?? runId,
                     user_message_id: userMessageId,
                     context_window: contextWindow,
+                    duration_ms: durationMs,
                   },
                 },
               };
@@ -395,6 +398,7 @@ function RuntimeInner({
               }
               const finalContent = String(payload.response ?? streamedContent);
               streamedContent = finalContent;
+              const durationMs = typeof payload.duration_ms === "number" ? payload.duration_ms : undefined;
               yield {
                 content: [{ type: "text", text: finalContent }],
                 metadata: {
@@ -404,6 +408,7 @@ function RuntimeInner({
                     user_message_id: userMessageId,
                     interrupted_by_user: true,
                     context_window: contextWindow,
+                    duration_ms: durationMs,
                   },
                 },
               };
