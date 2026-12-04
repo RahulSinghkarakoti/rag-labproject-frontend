@@ -142,10 +142,18 @@ export class ApiError extends Error {
 function handleError(error: unknown): never {
   if (axios.isAxiosError(error)) {
     const errorData = error.response?.data;
+    const detailList = errorData?.error?.details || errorData?.detail;
+    const detailMessage =
+      Array.isArray(detailList) && detailList.length > 0
+        ? detailList
+            .map((d: any) => d.message || d.msg)
+            .filter(Boolean)
+            .join("; ")
+        : null;
     const message =
+      detailMessage ||
       errorData?.message ||
       (typeof errorData?.detail === "string" ? errorData.detail : null) ||
-      (Array.isArray(errorData?.detail) ? errorData.detail[0]?.msg : null) ||
       error.message ||
       "An unexpected API error occurred";
     const code = errorData?.error?.code;

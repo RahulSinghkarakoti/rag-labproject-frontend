@@ -18,3 +18,23 @@ export function isDocumentReady(status?: string | null): boolean {
   const normalized = (status ?? "").trim().toLowerCase();
   return normalized === "completed" || normalized === "ready";
 }
+
+export type DocumentChunk = {
+  id: string;
+  document_id: string;
+  chunk_index: number;
+  content: string;
+  token_count?: number | null;
+  page_number?: number | null;
+  section?: string | null;
+  embedding_model?: string | null;
+  embedding_dimension?: number | null;
+};
+
+export interface PaginatedDocumentChunks {
+  items: DocumentChunk[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+}

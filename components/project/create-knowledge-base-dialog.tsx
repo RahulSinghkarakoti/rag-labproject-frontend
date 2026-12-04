@@ -23,6 +23,7 @@ import {
   type CreateKnowledgeBaseFormValues,
 } from "@/lib/schemas/knowledge-base";
 import { useKnowledgeBaseStore } from "@/lib/store";
+import { SUPPORTED_EMBEDDING_MODELS } from "@/lib/types/knowledge-base";
 
 interface CreateKnowledgeBaseDialogProps {
   projectId: string;
@@ -211,8 +212,11 @@ export function CreateKnowledgeBaseDialog({
                     {...register("embedding_config.model")}
                     className="mt-1.5 h-8 w-full bg-background border border-border cyber-chamfer-sm px-2.5 text-xs font-mono text-foreground outline-none focus:border-accent"
                   >
-                    <option value="BAAI/bge-large-en-v1.5">BAAI bge-large-en-v1.5 (1024d)</option>
-                    <option value="all-MiniLM-L6-v2">all-MiniLM-L6-v2 (384d)</option>
+                    {SUPPORTED_EMBEDDING_MODELS.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.label}
+                      </option>
+                    ))}
                   </select>
                   {errors.embedding_config?.model && (
                     <p className="mt-1 text-xs text-destructive">

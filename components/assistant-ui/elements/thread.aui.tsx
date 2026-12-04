@@ -73,7 +73,7 @@ import {
   type PropsWithChildren,
 } from "react";
 import { RunStepsDialog } from "@/components/project/run-steps-dialog";
-import { Layers as LayersIcon } from "lucide-react";
+import { Layers as LayersIcon, Clock as ClockIcon } from "lucide-react";
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -724,6 +724,26 @@ const AssistantMessage: FC = () => {
   );
 };
 
+function formatDuration(ms: number): string {
+  if (ms < 1000) {
+    return `${Math.round(ms)}ms`;
+  }
+  if (ms < 60_000) {
+    const s = (ms / 1000).toFixed(1).replace(/\.0$/, "");
+    return `${s}s`;
+  }
+  if (ms < 3_600_000) {
+    const totalSec = Math.floor(ms / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return sec > 0 ? `${min}min ${sec}s` : `${min}min`;
+  }
+  const totalMin = Math.floor(ms / 60_000);
+  const hr = Math.floor(totalMin / 60);
+  const min = totalMin % 60;
+  return min > 0 ? `${hr}hr ${min}min` : `${hr}hr`;
+}
+
 const STEP_LOADING_LABELS: Record<string, string> = {
   query_transformation: "TRANSFORMING_QUERY",
   transformation: "TRANSFORMING_QUERY",
@@ -784,7 +804,23 @@ const AssistantActionBar: FC = () => {
   const isRunning = useAuiState((s) => s.message.status?.type === "running");
   const effectiveRunId = runIdFromMeta || (isRunning ? activeLiveRunId : null);
 
+  const durationMsFromMeta = useAuiState((s) => {
+    const custom = s.message.metadata.custom as Record<string, unknown> | undefined;
+    if (typeof custom?.duration_ms === "number" && custom.duration_ms > 0) {
+      return custom.duration_ms;
+    }
+    return null;
+  });
+
   const liveRun = useThreadStore((state) => (effectiveRunId ? state.liveRuns[effectiveRunId] : null));
+
+  const effectiveDurationMs = durationMsFromMeta ?? (() => {
+    if (liveRun?.started_at && liveRun?.completed_at) {
+      const diff = new Date(liveRun.completed_at).getTime() - new Date(liveRun.started_at).getTime();
+      return diff > 0 ? diff : null;
+    }
+    return null;
+  })();
   const activeStep = liveRun?.steps?.find((s) => s.status === "running")
     ?? (liveRun?.steps && liveRun.steps.length > 0 ? liveRun.steps[liveRun.steps.length - 1] : null);
   const activeStepLabel = activeStep
@@ -860,6 +896,15 @@ const AssistantActionBar: FC = () => {
           <RefreshCwIcon />
         </TooltipIconButton>
       </ActionBarPrimitive.Reload>
+      {effectiveDurationMs != null && (
+        <span
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground/80 border border-border/40 cyber-chamfer-sm select-none"
+          title={`Total generation time: ${formatDuration(effectiveDurationMs)} (${effectiveDurationMs}ms)`}
+        >
+          <ClockIcon className="size-3 text-muted-foreground/60" />
+          <span>{formatDuration(effectiveDurationMs)}</span>
+        </span>
+      )}
       <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
           <TooltipIconButton

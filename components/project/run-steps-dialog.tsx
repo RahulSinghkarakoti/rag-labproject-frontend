@@ -106,7 +106,7 @@ export function RunStepsDialog({
   const [error, setError] = useState<string | null>(null);
   const [runDetails, setRunDetails] = useState<RunDetails | null>(null);
   const [activeStepId, setActiveStepId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"flowchart" | "tabs">("flowchart");
+  const [viewMode, setViewMode] = useState<"flowchart" | "tabs" | "models">("flowchart");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const userSelectedStepRef = useRef(false);
 
@@ -335,6 +335,18 @@ export function RunStepsDialog({
                     <ListTree className="h-3.5 w-3.5" />
                     Tabbed Inspector
                   </button>
+                  <button
+                    onClick={() => setViewMode("models")}
+                    className={cn(
+                      "px-2.5 py-1 text-xs flex items-center gap-1.5 font-bold uppercase transition-colors cyber-chamfer-sm cursor-pointer",
+                      viewMode === "models"
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+                    )}
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                    Model Calls ({effectiveRunDetails.model_calls?.length ?? 0})
+                  </button>
                 </div>
               )}
 
@@ -470,7 +482,7 @@ export function RunStepsDialog({
                   isFullscreen={isFullscreen}
                   onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
                 />
-              ) : (
+              ) : viewMode === "tabs" ? (
                 <div className="flex-1 overflow-hidden flex flex-col space-y-3 font-mono">
                   {/* Step Tabs */}
                   <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-border shrink-0">
@@ -529,6 +541,118 @@ export function RunStepsDialog({
                         hasNext={activeStepIdx < effectiveRunDetails.steps.length - 1}
                       />
                     </div>
+                  )}
+                </div>
+              ) : (
+                /* MODEL CALLS & TOKEN TELEMETRY VIEW */
+                <div className="flex-1 overflow-y-auto space-y-4 font-mono pr-1">
+                  {/* Summary Bar */}
+                  {effectiveRunDetails.model_calls && effectiveRunDetails.model_calls.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 bg-[#12121a] border border-[#2a2a3a] cyber-chamfer-sm text-xs">
+                      <div>
+                        <span className="text-[10px] text-muted-foreground uppercase">TOTAL_CALLS</span>
+                        <p className="text-sm font-bold text-accent mt-0.5">
+                          {effectiveRunDetails.model_calls.length}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-muted-foreground uppercase">PROMPT_TOKENS</span>
+                        <p className="text-sm font-bold text-foreground mt-0.5">
+                          {effectiveRunDetails.model_calls.reduce((acc, m) => acc + (m.input_tokens || 0), 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-muted-foreground uppercase">COMPLETION_TOKENS</span>
+                        <p className="text-sm font-bold text-foreground mt-0.5">
+                          {effectiveRunDetails.model_calls.reduce((acc, m) => acc + (m.output_tokens || 0), 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-muted-foreground uppercase">TOTAL_LATENCY</span>
+                        <p className="text-sm font-bold text-emerald-400 mt-0.5">
+                          {effectiveRunDetails.model_calls.reduce((acc, m) => acc + (m.latency_ms || 0), 0)} ms
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!effectiveRunDetails.model_calls || effectiveRunDetails.model_calls.length === 0 ? (
+                    <div className="text-center py-16 border border-dashed border-[#2a2a3a] p-6 text-muted-foreground">
+                      <Cpu className="size-8 mx-auto mb-2 opacity-40 text-accent" />
+                      <p className="text-xs uppercase font-bold tracking-wider">NO_MODEL_CALLS_RECORDED</p>
+                      <p className="text-[10px] text-muted-foreground mt-1">
+                        Direct LLM telemetry was not captured or generation step was bypassed.
+                      </p>
+                    </div>
+                  ) : (
+                    effectiveRunDetails.model_calls.map((call, idx) => (
+                      <div
+                        key={call.id || idx}
+                        className="border border-[#2a2a3a] bg-[#12121a] cyber-chamfer-sm overflow-hidden text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#181824] border-b border-[#2a2a3a]">
+                          <div className="flex items-center gap-2">
+                            <Cpu className="size-3.5 text-accent" />
+                            <span className="font-bold text-accent uppercase">
+                              CALL #{idx + 1}: {call.provider} / {call.model}
+                            </span>
+                            <span className="text-[9px] px-1.5 py-0.5 bg-accent/10 border border-accent/30 text-accent font-bold">
+                              {call.status}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3 text-[10px] text-muted-foreground">
+                            {call.latency_ms != null && (
+                              <span className="flex items-center gap-1">
+                                <Clock className="size-2.5" />
+                                {call.latency_ms} ms
+                              </span>
+                            )}
+                            {call.total_tokens != null && (
+                              <span className="text-foreground font-bold">
+                                {call.total_tokens} TOKENS ({call.input_tokens ?? 0} in / {call.output_tokens ?? 0} out)
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="p-3 space-y-3">
+                          {call.request && (
+                            <div>
+                              <p className="text-[10px] font-bold text-muted-foreground uppercase mb-1">
+                                &gt; INVOCATION_REQUEST
+                              </p>
+                              <pre className="p-2.5 bg-[#0a0a0f] border border-[#2a2a3a] cyber-chamfer-sm text-[11px] text-[#e0e0e0] max-h-52 overflow-y-auto whitespace-pre-wrap break-all">
+                                {typeof call.request === "string"
+                                  ? call.request
+                                  : JSON.stringify(call.request, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+
+                          {call.response && (
+                            <div>
+                              <p className="text-[10px] font-bold text-muted-foreground uppercase mb-1">
+                                &gt; MODEL_RESPONSE
+                              </p>
+                              <pre className="p-2.5 bg-[#0a0a0f] border border-accent/30 cyber-chamfer-sm text-[11px] text-accent max-h-52 overflow-y-auto whitespace-pre-wrap break-all">
+                                {typeof call.response === "string"
+                                  ? call.response
+                                  : JSON.stringify(call.response, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+
+                          {call.error && (
+                            <div className="p-2 bg-destructive/10 border border-destructive text-destructive text-xs cyber-chamfer-sm">
+                              <p className="font-bold uppercase text-[10px] mb-0.5">Execution Error</p>
+                              <pre className="text-[11px] whitespace-pre-wrap">
+                                {JSON.stringify(call.error, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))
                   )}
                 </div>
               )}

@@ -14,6 +14,21 @@ export type RunStep = {
   metadata?: any;
 };
 
+export type ModelCall = {
+  id: string;
+  run_id: string;
+  provider: string;
+  model: string;
+  request?: Record<string, any> | null;
+  response?: Record<string, any> | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  latency_ms?: number | null;
+  status: string;
+  error?: Record<string, any> | null;
+};
+
 export type RunDetails = {
   id: string;
   thread_id: string;
@@ -25,4 +40,5 @@ export type RunDetails = {
   completed_at?: string | null;
   error?: Record<string, any> | null;
   steps: RunStep[];
+  model_calls?: ModelCall[];
 };

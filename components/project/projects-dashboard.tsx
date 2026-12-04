@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
+import { authApi } from "@/lib/api/auth";
 import { ArrowUpRight, LogOut, MoreVertical, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -99,8 +100,14 @@ export function ProjectsDashboard() {
     setDeleteOpen(false);
   }
 
-  function handleLogout() {
-    void signOut({ callbackUrl: "/login" });
+  async function handleLogout() {
+    try {
+      await authApi.logout();
+    } catch {
+      // Backend logout is best-effort before client signout
+    } finally {
+      void signOut({ callbackUrl: "/login" });
+    }
   }
 
   return (

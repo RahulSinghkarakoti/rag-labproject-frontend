@@ -5,11 +5,20 @@ import {
   ChevronDown,
   Database,
   Info,
+  Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useDocumentStore, useKnowledgeBaseStore, type KnowledgeBase } from "@/lib/store";
 import { CreateKnowledgeBaseDialog } from "./create-knowledge-base-dialog";
+import { EditKnowledgeBaseDialog } from "./edit-knowledge-base-dialog";
 import { KbDetailsDialog } from "./kb-details-dialog";
 
 interface KnowledgeBaseSelectorProps {
@@ -30,6 +40,9 @@ export function KnowledgeBaseSelector({ projectId }: KnowledgeBaseSelectorProps)
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isInspectOpen, setIsInspectOpen] = useState(false);
   const [inspectKb, setInspectKb] = useState<KnowledgeBase | null>(null);
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [editKb, setEditKb] = useState<KnowledgeBase | null>(null);
+  const [kbToDelete, setKbToDelete] = useState<KnowledgeBase | null>(null);
 
   const knowledgeBases = useKnowledgeBaseStore((state) => state.knowledgeBases);
   const selectedKbId = useKnowledgeBaseStore((state) => state.selectedKnowledgeBaseId);
@@ -39,10 +52,13 @@ export function KnowledgeBaseSelector({ projectId }: KnowledgeBaseSelectorProps)
 
   const activeKb = knowledgeBases.find((kb) => kb.id === selectedKbId);
 
-  const handleDelete = async (e: React.MouseEvent, kbId: string) => {
-    e.stopPropagation();
-    if (confirm("Are you sure you want to delete this knowledge base and its documents?")) {
-      await deleteKnowledgeBase(projectId, kbId);
+  const handleConfirmDelete = async () => {
+    if (!kbToDelete) return;
+    try {
+      await deleteKnowledgeBase(projectId, kbToDelete.id);
+      setKbToDelete(null);
+    } catch (err) {
+      console.error("Failed to delete knowledge base:", err);
     }
   };
 
@@ -115,9 +131,26 @@ export function KnowledgeBaseSelector({ projectId }: KnowledgeBaseSelectorProps)
                     </button>
                     <button
                       type="button"
+                      aria-label={`Edit ${kb.name}`}
+                      className="p-1 text-muted-foreground hover:text-accent transition-none"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditKb(kb);
+                        setIsEditOpen(true);
+                      }}
+                      title="Edit Knowledge Base configuration"
+                    >
+                      <Pencil className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       aria-label={`Delete ${kb.name}`}
                       className="p-1 text-muted-foreground hover:text-destructive transition-none"
-                      onClick={(e) => handleDelete(e, kb.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setKbToDelete(kb);
+                      }}
+                      title="Delete Knowledge Base"
                     >
                       <Trash2 className="size-3.5" />
                     </button>
@@ -177,6 +210,51 @@ export function KnowledgeBaseSelector({ projectId }: KnowledgeBaseSelectorProps)
         open={isCreateOpen}
         onOpenChange={setIsCreateOpen}
       />
+
+      <EditKnowledgeBaseDialog
+        projectId={projectId}
+        knowledgeBase={editKb}
+        open={isEditOpen}
+        onOpenChange={(open) => {
+          setIsEditOpen(open);
+          if (!open) setEditKb(null);
+        }}
+      />
+
+      <Dialog open={Boolean(kbToDelete)} onOpenChange={(open) => !open && setKbToDelete(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive flex items-center gap-2">
+              <Trash2 className="size-4" /> &gt; DELETE_KNOWLEDGE_BASE
+            </DialogTitle>
+            <DialogDescription className="text-xs pt-1">
+              Are you sure you want to permanently delete knowledge base{" "}
+              <span className="font-bold text-foreground">"{kbToDelete?.name}"</span>?
+              All documents, parsed chunks, and vector embeddings in this index will be permanently removed.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setKbToDelete(null)}
+              className="text-xs uppercase"
+            >
+              CANCEL
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleConfirmDelete}
+              className="text-xs font-bold uppercase tracking-wider"
+            >
+              CONFIRM_DELETE
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
